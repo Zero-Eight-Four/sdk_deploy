@@ -129,6 +129,8 @@ git -C "$REPO_ROOT" worktree add --detach "$WT_BASE" "$BASE_SHA" >/dev/null 2>&1
 git -C "$REPO_ROOT" worktree add --detach "$WT_TARGET" "$TARGET_SHA" >/dev/null 2>&1
 
 python3 - "$WT_BASE" "$WT_TARGET" "$ROUNDS" "$PLATFORM" <<'PY'
+from __future__ import annotations
+
 import hashlib
 import re
 import shutil
