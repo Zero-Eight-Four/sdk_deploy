@@ -23,7 +23,11 @@ inline float Rad2Deg(float rad){
 }
 
 inline float LimitNumber(float data, float limit){
+#if defined(__GNUC__) || defined(__clang__)
+    limit = __builtin_fabsf(limit);
+#else
     limit = fabs(limit);
+#endif
     if(data > limit) data = limit;
     else if(data < -limit) data = -limit;
     return data;
@@ -40,9 +44,15 @@ inline float LimitNumber(float data, float low, float high){
 }
 
 inline Mat3f RpyToRm(const Vec3f &rpy){
+#if defined(__GNUC__) || defined(__clang__)
+    const float cr = __builtin_cosf(rpy(0)), sr = __builtin_sinf(rpy(0));
+    const float cp = __builtin_cosf(rpy(1)), sp = __builtin_sinf(rpy(1));
+    const float cy = __builtin_cosf(rpy(2)), sy = __builtin_sinf(rpy(2));
+#else
     const float cr = std::cos(rpy(0)), sr = std::sin(rpy(0));
     const float cp = std::cos(rpy(1)), sp = std::sin(rpy(1));
     const float cy = std::cos(rpy(2)), sy = std::sin(rpy(2));
+#endif
     Mat3f rm;
     rm(0, 0) = cy * cp;
     rm(0, 1) = cy * sp * sr - sy * cr;
@@ -57,7 +67,11 @@ inline Mat3f RpyToRm(const Vec3f &rpy){
 }
 
 inline float NormalizeAngle(float angle) {
+#if defined(__GNUC__) || defined(__clang__)
+    float result = static_cast<float>(__builtin_fmod(static_cast<double>(angle), 2 * M_PI));
+#else
     float result = std::fmod(angle, 2 * M_PI);
+#endif
     if (result < 0) {
         result += 2 * M_PI;
     }
@@ -92,16 +106,20 @@ inline float GetCubicSplinePos(float x0, float v0, float xf, float vf, float t, 
         float a, b, c, d;
         d = x0;
         c = v0;
-        a = (vf*T - 2*xf + v0*T + 2*x0) / pow(T, 3);
-        b = (3*xf - vf*T - 2*v0*T - 3*x0) / pow(T, 2);
-        return a*pow(t, 3)+b*pow(t, 2)+c*t+d;
+        const double Td = T;
+        const double td = t;
+        a = static_cast<float>((vf * Td - 2.0 * xf + v0 * Td + 2.0 * x0) / (Td * Td * Td));
+        b = static_cast<float>((3.0 * xf - vf * Td - 2.0 * v0 * Td - 3.0 * x0) / (Td * Td));
+        return static_cast<float>(a * (td * td * td) + b * (td * td) + c * td + d);
 }
 
 inline float GetCubicSplineVel(float x0, float v0, float xf, float vf, float t, float T){
     if(t >= T) return 0;
     float a, b, c;
     c = v0;
-    a = (vf*T - 2*xf + v0*T + 2*x0) / pow(T, 3);
-    b = (3*xf - vf*T - 2*v0*T - 3*x0) / pow(T, 2);
-    return 3.*a*pow(t, 2) + 2.*b*t + c;
+    const double Td = T;
+    const double td = t;
+    a = static_cast<float>((vf * Td - 2.0 * xf + v0 * Td + 2.0 * x0) / (Td * Td * Td));
+    b = static_cast<float>((3.0 * xf - vf * Td - 2.0 * v0 * Td - 3.0 * x0) / (Td * Td));
+    return static_cast<float>(3.0 * a * (td * td) + 2.0 * b * td + c);
 }

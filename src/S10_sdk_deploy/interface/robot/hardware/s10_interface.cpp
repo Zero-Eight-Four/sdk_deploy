@@ -20,7 +20,11 @@ void S10Interface::ResetPositionOffset() {
         current_joint_pos = this->GetJointPosition();
         for (int i = 0; i < dof_num_; ++i) {
             if (!data_updated_[i] && current_joint_pos(i) != last_joint_pos(i) &&
+#if defined(__GNUC__) || defined(__clang__)
+                !__builtin_isnan(current_joint_pos(i))) {
+#else
                 !std::isnan(current_joint_pos(i))) {
+#endif
                 data_updated_[i] = true;
                 std::printf("joint %d data updated at %d cnt!\n", i, cnt);
                 std::fflush(stdout);

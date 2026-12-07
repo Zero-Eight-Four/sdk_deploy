@@ -15,8 +15,10 @@ import argparse
 import copy
 import json
 import os
+import pickle
 import re
 import runpy
+import selectors
 import sys
 import time
 import traceback
@@ -177,17 +179,91 @@ def _install_em_cache() -> None:
     em.Interpreter.execute = _fast_exec
 
 
-def _install_idl_cache_and_prewarm(idl_entries: list[tuple[str, str]]) -> None:
+def _install_idl_cache_and_prewarm(
+    idl_entries: list[tuple[str, str]], max_workers: int = 1
+) -> None:
     import rosidl_parser.definition as rdef
     import rosidl_parser.parser as rparser
 
     orig_parse = rparser.parse_idl_file
     cache: dict[str, object] = {}
 
+    unique_entries: list[tuple[str, str, str]] = []
+    seen_abs: set[str] = set()
     for base, rel in idl_entries:
         loc = rdef.IdlLocator(base, rel)
         abs_p = os.path.realpath(str(loc.get_absolute_path()))
-        if abs_p not in cache and os.path.exists(abs_p):
+        if abs_p not in seen_abs and os.path.exists(abs_p):
+            seen_abs.add(abs_p)
+            unique_entries.append((base, rel, abs_p))
+
+    nw = min(max_workers, len(unique_entries), 6) if len(unique_entries) >= 4 else 1
+    if nw >= 2:
+        # Warm lark grammar once before os.fork() so workers share it COW.
+        rparser.parse_idl_string("module w { struct S { long x; }; };")
+        chunks = [unique_entries[i::nw] for i in range(nw) if unique_entries[i::nw]]
+        sel = selectors.DefaultSelector()
+        pids: list[int] = []
+        bufs: dict[int, list[bytes]] = {}
+        open_read_fds: list[int] = []
+        try:
+            for ch in chunks:
+                r_fd, w_fd = os.pipe()
+                pid = os.fork()
+                if pid == 0:
+                    os.close(r_fd)
+                    for fd in open_read_fds:
+                        os.close(fd)
+                    code = 0
+                    try:
+                        out = {}
+                        for base, rel, abs_p in ch:
+                            loc = rdef.IdlLocator(base, rel)
+                            out[abs_p] = orig_parse(loc).content
+                        payload = pickle.dumps(out, protocol=pickle.HIGHEST_PROTOCOL)
+                        view = memoryview(payload)
+                        written = 0
+                        while written < len(payload):
+                            written += os.write(w_fd, view[written:])
+                    except Exception:
+                        traceback.print_exc()
+                        code = 1
+                    finally:
+                        os.close(w_fd)
+                    os._exit(code)
+                os.close(w_fd)
+                os.set_blocking(r_fd, False)
+                open_read_fds.append(r_fd)
+                pids.append(pid)
+                bufs[r_fd] = []
+                sel.register(r_fd, selectors.EVENT_READ)
+
+            while sel.get_map():
+                for key, _ in sel.select():
+                    fd = key.fd
+                    while True:
+                        try:
+                            data = os.read(fd, 65536)
+                        except BlockingIOError:
+                            break
+                        if not data:
+                            sel.unregister(fd)
+                            os.close(fd)
+                            break
+                        bufs[fd].append(data)
+        finally:
+            sel.close()
+
+        for pid in pids:
+            _, status = os.waitpid(pid, 0)
+            if os.WIFSIGNALED(status) or os.WEXITSTATUS(status) != 0:
+                raise RuntimeError(f"Parallel IDL parse worker failed (status={status})")
+
+        for fd in open_read_fds:
+            cache.update(pickle.loads(b"".join(bufs[fd])))
+    else:
+        for base, rel, abs_p in unique_entries:
+            loc = rdef.IdlLocator(base, rel)
             idl_file = orig_parse(loc)
             cache[abs_p] = idl_file.content
 
@@ -362,8 +438,6 @@ def main() -> int:
     input_files.add(os.path.abspath(args.manifest))
     input_files.add(os.path.abspath(__file__))
 
-    _install_idl_cache_and_prewarm(idl_entries)
-
     wave1 = [j for j in jobs if j["wave"] == 1]
     wave2 = [j for j in jobs if j["wave"] == 2]
 
@@ -372,6 +446,9 @@ def main() -> int:
     except AttributeError:
         avail_cpus = os.cpu_count() or 4
     max_workers = args.jobs if args.jobs > 0 else min(max(len(wave2), 1), max(avail_cpus, 1))
+
+    _install_idl_cache_and_prewarm(idl_entries, max_workers=max(avail_cpus, 1))
+
     _run_wave_parallel(wave1, 1)
     _run_wave_parallel(wave2, max_workers)
 

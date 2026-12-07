@@ -23,7 +23,7 @@ endif()
 
 # 警告忽略和编译选项
 add_definitions(-w)
-add_compile_options(-fPIC)
+add_compile_options(-fPIC -pipe)
 
 # 预先注入 Python3::Interpreter 导入目标，避免 ament_cmake_core 重复执行 FindPython3.cmake
 find_program(Python3_EXECUTABLE NAMES python3)
@@ -80,6 +80,7 @@ endif()
 
 set(S10_RL_DEPLOY_SOURCES
   main.cpp
+  state_machine/state_machine_base.cpp
   state_machine/quadruped_wheel/qw_state_machine.cpp
   state_machine/quadruped_wheel/standup_state.cpp
   interface/user_command/gamepad_interface.cpp
@@ -87,8 +88,10 @@ set(S10_RL_DEPLOY_SOURCES
   interface/user_command/dds_command_interface.cpp
   state_machine/quadruped_wheel/idle_state.cpp
   include/utils/mini_json.cpp
+  include/utils/safe_controller.cpp
   state_machine/quadruped_wheel/rl_control_state.cpp
   state_machine/quadruped_wheel/liedown_state.cpp
+  interface/network/multi_pkt_frame.cpp
   interface/network/udp_server.cpp
   run_policy/s10_policy_runner.cpp
   interface/robot/hardware/dds_interface.cpp
@@ -107,18 +110,18 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18.0")
     UNITY_BUILD_MODE GROUP
   )
   if(_s10_jobs GREATER_EQUAL 6)
-    set_source_files_properties(state_machine/quadruped_wheel/qw_state_machine.cpp PROPERTIES UNITY_GROUP "g0")
+    set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp PROPERTIES UNITY_GROUP "g0")
     set_source_files_properties(interface/user_command/gamepad_interface.cpp PROPERTIES UNITY_GROUP "g1")
-    set_source_files_properties(interface/network/udp_server.cpp PROPERTIES UNITY_GROUP "g2")
+    set_source_files_properties(interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp PROPERTIES UNITY_GROUP "g2")
     set_source_files_properties(run_policy/s10_policy_runner.cpp interface/user_command/dds_command_interface.cpp PROPERTIES UNITY_GROUP "g3")
     set_source_files_properties(interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp PROPERTIES UNITY_GROUP "g4")
-    set_source_files_properties(include/utils/mini_json.cpp interface/user_command/keyboard_interface.cpp PROPERTIES UNITY_GROUP "g5")
+    set_source_files_properties(include/utils/mini_json.cpp interface/user_command/keyboard_interface.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g5")
     set_source_files_properties(include/utils/rcl_runtime.cpp state_machine/quadruped_wheel/rl_control_state.cpp PROPERTIES UNITY_GROUP "g6")
-    set_source_files_properties(main.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g7")
+    set_source_files_properties(include/utils/safe_controller.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp PROPERTIES UNITY_GROUP "g7")
   else()
-    set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/quadruped_wheel/standup_state.cpp PROPERTIES UNITY_GROUP "g0")
-    set_source_files_properties(interface/user_command/gamepad_interface.cpp interface/user_command/keyboard_interface.cpp interface/user_command/dds_command_interface.cpp state_machine/quadruped_wheel/idle_state.cpp PROPERTIES UNITY_GROUP "g1")
-    set_source_files_properties(include/utils/mini_json.cpp state_machine/quadruped_wheel/rl_control_state.cpp state_machine/quadruped_wheel/liedown_state.cpp interface/network/udp_server.cpp PROPERTIES UNITY_GROUP "g2")
+    set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/standup_state.cpp include/utils/safe_controller.cpp PROPERTIES UNITY_GROUP "g0")
+    set_source_files_properties(interface/user_command/gamepad_interface.cpp interface/user_command/keyboard_interface.cpp interface/user_command/dds_command_interface.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g1")
+    set_source_files_properties(include/utils/mini_json.cpp state_machine/quadruped_wheel/rl_control_state.cpp interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp PROPERTIES UNITY_GROUP "g2")
     set_source_files_properties(run_policy/s10_policy_runner.cpp interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/rcl_runtime.cpp PROPERTIES UNITY_GROUP "g3")
   endif()
 else()

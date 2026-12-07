@@ -1,6 +1,8 @@
 #pragma once
 
+#if !defined(__GNUC__) && !defined(__clang__)
 #include <cmath>
+#endif
 #include <cstddef>
 #include <cstring>
 #include <iosfwd>
@@ -10,6 +12,13 @@ namespace s10_math {
 
 namespace detail {
 inline int min_int(int a, int b) { return a < b ? a : b; }
+#if defined(__GNUC__) || defined(__clang__)
+inline float sqrt_val(float x) { return __builtin_sqrtf(x); }
+inline double sqrt_val(double x) { return __builtin_sqrt(x); }
+#else
+inline float sqrt_val(float x) { return std::sqrt(x); }
+inline double sqrt_val(double x) { return std::sqrt(x); }
+#endif
 template <typename T>
 inline void fill_val(T* dst, int n, T v) {
     for (int i = 0; i < n; ++i) dst[i] = v;
@@ -109,7 +118,7 @@ struct Vec3 {
     T& operator[](int i) { return v[i]; }
     const T& operator[](int i) const { return v[i]; }
 
-    T norm() const { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+    T norm() const { return detail::sqrt_val(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
 
     RowVecProxy<T> transpose() const { return RowVecProxy<T>{v, 3}; }
 
@@ -360,7 +369,7 @@ struct VecX {
         const T* p = data();
         T acc = T(0);
         for (int i = 0; i < size_; ++i) acc += p[i] * p[i];
-        return std::sqrt(acc);
+        return detail::sqrt_val(acc);
     }
 
     T maxCoeff(Index* idx = nullptr) const {

@@ -1,4 +1,5 @@
 #include "quadruped_wheel/qw_state_machine.hpp"
+#include "safe_controller.hpp"
 #include "quadruped_wheel/idle_state.hpp"
 #include "quadruped_wheel/standup_state.hpp"
 #include "quadruped_wheel/joint_damping_state.hpp"
@@ -9,6 +10,9 @@
 #include "hardware/s10_interface.hpp"
 #include "udp_server.hpp"
 #include "dds_command_interface.hpp"
+
+#include <cstdio>
+#include <cstdlib>
 
 namespace qw {
 
@@ -30,8 +34,8 @@ void QwStateMachine::Start() {
         auto dds_ptr = std::make_shared<DdsCommandInterface>(robot_name_);
         uc_ptr_ = dds_ptr;
     } else {
-        std::cerr << "error user command interface! " << std::endl;
-        exit(0);
+        std::fprintf(stderr, "error user command interface! \n");
+        std::exit(0);
     }
     uc_ptr_->SetMotionStateFeedback(&StateBase::msfb_);
 
@@ -94,7 +98,7 @@ std::shared_ptr<StateBase> QwStateMachine::GetStateControllerPtr(StateName state
             return liedown_controller_;
         }
         default: {
-            std::cerr << "error state name" << std::endl;
+            std::fprintf(stderr, "error state name\n");
             return joint_damping_controller_;
         }
     }

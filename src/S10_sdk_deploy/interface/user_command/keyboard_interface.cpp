@@ -90,9 +90,15 @@ void KeyboardInterface::Stop() {
 }
 
 void KeyboardInterface::set_max_velocities(float fwd, float side, float yaw) {
+#if defined(__GNUC__) || defined(__clang__)
+    max_forward_ = __builtin_fabsf(fwd);
+    max_side_    = __builtin_fabsf(side);
+    max_yaw_     = __builtin_fabsf(yaw);
+#else
     max_forward_ = std::abs(fwd);
     max_side_    = std::abs(side);
     max_yaw_     = std::abs(yaw);
+#endif
     std::printf("[CONFIG] Max velocities: fwd=%g side=%g yaw=%g\n",
                 static_cast<double>(max_forward_),
                 static_cast<double>(max_side_),

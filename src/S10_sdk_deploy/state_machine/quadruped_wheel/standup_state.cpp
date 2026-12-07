@@ -17,11 +17,19 @@ void StandUpState::RecordJointData() {
 float StandUpState::GetHipYPosByHeight(float h) {
     float l1 = cp_ptr_->thigh_len_;
     float l2 = cp_ptr_->shank_len_;
+#if defined(__GNUC__) || defined(__clang__)
+    if (__builtin_fabsf(h) >= l1 + l2) {
+#else
     if (fabs(h) >= l1 + l2) {
+#endif
         std::fprintf(stderr, "error height input\n");
         return 0;
     }
+#if defined(__GNUC__) || defined(__clang__)
+    float theta = -__builtin_acos((l1 * l1 + h * h - l2 * l2) / (2. * h * l1));
+#else
     float theta = -acos((l1 * l1 + h * h - l2 * l2) / (2. * h * l1));
+#endif
     theta = LimitNumber(theta, cp_ptr_->fl_joint_lower_(1), cp_ptr_->fl_joint_upper_(1));
     return theta;
 }
@@ -29,11 +37,19 @@ float StandUpState::GetHipYPosByHeight(float h) {
 float StandUpState::GetKneePosByHeight(float h) {
     float l1 = cp_ptr_->thigh_len_;
     float l2 = cp_ptr_->shank_len_;
+#if defined(__GNUC__) || defined(__clang__)
+    if (__builtin_fabsf(h) >= l1 + l2) {
+#else
     if (fabs(h) >= l1 + l2) {
+#endif
         std::fprintf(stderr, "error height input\n");
         return 0;
     }
+#if defined(__GNUC__) || defined(__clang__)
+    float theta = M_PI - __builtin_acos((l1 * l1 + l2 * l2 - h * h) / (2 * l1 * l2));
+#else
     float theta = M_PI - acos((l1 * l1 + l2 * l2 - h * h) / (2 * l1 * l2));
+#endif
     theta = LimitNumber(theta, cp_ptr_->fl_joint_lower_(2), cp_ptr_->fl_joint_upper_(2));
     return theta;
 }

@@ -1,7 +1,9 @@
 #include "mini_json.hpp"
 
 #include <cerrno>
+#if !defined(__GNUC__) && !defined(__clang__)
 #include <cmath>
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -203,7 +205,11 @@ private:
         errno = 0;
         char* endptr = nullptr;
         double dv = std::strtod(token.c_str(), &endptr);
+#if defined(__GNUC__) || defined(__clang__)
+        if (errno == ERANGE || endptr != token.c_str() + token.size() || !__builtin_isfinite(dv)) {
+#else
         if (errno == ERANGE || endptr != token.c_str() + token.size() || !std::isfinite(dv)) {
+#endif
             fail("number out of range");
         }
         return Value(dv);

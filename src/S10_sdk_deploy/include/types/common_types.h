@@ -2,8 +2,10 @@
 #pragma once
 
 #include "s10_math.hpp"
-#include <climits>
+#if !defined(__GNUC__) && !defined(__clang__)
 #include <cmath>
+#endif
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -11,6 +13,14 @@
 #include <string>
 #include <unistd.h>
 #include <vector>
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+#ifndef INFINITY
+#define INFINITY (__builtin_inff())
+#endif
 
 
 namespace types {
