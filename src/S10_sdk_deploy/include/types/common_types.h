@@ -1,45 +1,30 @@
 
 #pragma once
 
-#include <Eigen/Dense>
-#include <iostream>
-#include <iomanip>
-#include <vector>
-#include <deque>
-#include <map>
+#include "s10_math.hpp"
+#include <climits>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <memory>
-#include <thread>
-#include <algorithm>
-#include <sstream>
-#include <fstream>
-#include <sys/timerfd.h>
-#include <sys/epoll.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <sys/stat.h>
+#include <string>
 #include <unistd.h>
-#include <stdint.h>
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <csignal>
-#include <pthread.h>
+#include <vector>
 
 
 namespace types {
-using Vec3f = Eigen::Vector3f;
-using Vec3d = Eigen::Vector3d;
-using Vec4f = Eigen::Vector4f;
-using Vec4d = Eigen::Vector4d;
-using VecXf = Eigen::VectorXf;
-using VecXd = Eigen::VectorXd;
+using Vec3f = s10_math::Vec3f;
+using Vec3d = s10_math::Vec3d;
+using Vec4f = s10_math::Vec4f;
+using Vec4d = s10_math::Vec4d;
+using VecXf = s10_math::VecXf;
+using VecXd = s10_math::VecXd;
 
-using Mat3f = Eigen::Matrix3f;
-using Mat3d = Eigen::Matrix3d;
-using MatXf = Eigen::MatrixXf;
-using MatXd = Eigen::MatrixXd;
+using Mat3f = s10_math::Mat3f;
+using Mat3d = s10_math::Mat3d;
+using MatXf = s10_math::MatXf;
+using MatXd = s10_math::MatXd;
 
 const float gravity = 9.815;
 
@@ -60,7 +45,7 @@ struct RobotBasicState {
         base_rot_mat.setIdentity();
         base_omega.setZero();
         base_acc.setZero();
-        flt_base_acc_mat = Eigen::MatrixXf::Zero(20, 3);
+        flt_base_acc_mat = MatXf::Zero(20, 3);
         joint_pos = VecXf::Zero(dof);
         joint_vel = VecXf::Zero(dof);
         joint_tau = VecXf::Zero(dof);

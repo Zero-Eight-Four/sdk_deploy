@@ -13,6 +13,10 @@
 
 #include "state_base.h"
 #include "safe_controller.hpp"
+#include <cerrno>
+#include <sys/epoll.h>
+#include <sys/timerfd.h>
+#include <thread>
 
 class TimeTool {
 private:
@@ -133,9 +137,10 @@ public:
 
                 if (next_state_name_ != current_state_name_) {
                     current_controller_->OnExit();
-                    std::cout << current_controller_->state_name_ << " ------------> ";
+                    std::printf("%s ------------> ", current_controller_->state_name_.c_str());
                     current_controller_ = GetStateControllerPtr(next_state_name_);
-                    std::cout << current_controller_->state_name_ << std::endl;
+                    std::printf("%s\n", current_controller_->state_name_.c_str());
+                    std::fflush(stdout);
                     current_controller_->OnEnter();
                     current_state_name_ = next_state_name_;
                 }

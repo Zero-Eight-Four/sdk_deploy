@@ -11,27 +11,33 @@
 #pragma once
 #include <atomic>
 #include <condition_variable>
-#include <functional>
+#include <cstddef>
+#include <memory>
 #include <mutex>
-#include <queue>
 #include <thread>
+#include <utility>
 #include <vector>
 
 class ThreadPool {
 public:
-    ThreadPool(size_t numThreads) : stop(false) {
+    explicit ThreadPool(size_t numThreads) : stop(false) {
         for (size_t i = 0; i < numThreads; ++i) {
             workers.emplace_back([this]() {
                 while (true) {
-                    std::function<void()> task;
+                    std::unique_ptr<TaskBase> task;
                     {
                         std::unique_lock<std::mutex> lock(this->queueMutex);
-                        this->condition.wait(lock, [this] { return this->stop || !this->tasks.empty(); });
-                        if (this->stop && this->tasks.empty()) return;
-                        task = std::move(this->tasks.front());
-                        this->tasks.pop();
+                        this->condition.wait(lock, [this] {
+                            return this->stop || this->head_ < this->tasks.size();
+                        });
+                        if (this->stop && this->head_ >= this->tasks.size()) return;
+                        task = std::move(this->tasks[this->head_++]);
+                        if (this->head_ == this->tasks.size()) {
+                            this->tasks.clear();
+                            this->head_ = 0;
+                        }
                     }
-                    task();
+                    task->run();
                 }
             });
         }
@@ -46,17 +52,33 @@ public:
         for (std::thread& worker : workers) worker.join();
     }
 
-    void enqueue(std::function<void()> task) {
+    template <typename F>
+    void enqueue(F&& fn) {
+        auto task = std::make_unique<TaskImpl<typename std::decay<F>::type>>(std::forward<F>(fn));
         {
             std::unique_lock<std::mutex> lock(queueMutex);
-            tasks.emplace(task);
+            tasks.emplace_back(std::move(task));
         }
         condition.notify_one();
     }
 
 private:
+    struct TaskBase {
+        virtual ~TaskBase() = default;
+        virtual void run() = 0;
+    };
+
+    template <typename F>
+    struct TaskImpl : TaskBase {
+        explicit TaskImpl(F&& f) : fn_(std::move(f)) {}
+        explicit TaskImpl(const F& f) : fn_(f) {}
+        void run() override { fn_(); }
+        F fn_;
+    };
+
     std::vector<std::thread> workers;
-    std::queue<std::function<void()>> tasks;
+    std::vector<std::unique_ptr<TaskBase>> tasks;
+    size_t head_ = 0;
 
     std::mutex queueMutex;
     std::condition_variable condition;

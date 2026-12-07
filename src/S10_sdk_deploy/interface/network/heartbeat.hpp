@@ -73,7 +73,10 @@ private:
             auto now = std::chrono::steady_clock::now();
             auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - lastHeartbeatTime_).count();
             if (elapsed >= 2) {
-                if (!flag) std::cout<<"Heartbeat timeout!"<<std::endl;
+                if (!flag) {
+                    std::puts("Heartbeat timeout!");
+                    std::fflush(stdout);
+                }
                 isConntected_ = false;
                 flag = true;
 

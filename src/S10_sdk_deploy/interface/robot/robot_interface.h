@@ -12,7 +12,7 @@
 
 #include "common_types.h"
 #include <atomic>
-#include "rclcpp/rclcpp.hpp"
+#include "rcl_runtime.hpp"
 using namespace types;
 
 namespace interface{
@@ -29,7 +29,7 @@ public:
      */
     RobotInterface(const std::string& robot_name, int dof_num):robot_name_(robot_name), dof_num_(dof_num){
         start_flag_ = true;
-        joint_cmd_ = Eigen::Matrix<float, Eigen::Dynamic, 5>::Zero(dof_num_, 5);
+        joint_cmd_ = MatXf::Zero(dof_num_, 5);
         node_ = std::make_shared<rclcpp::Node>("rl_deploy");
 
     }
@@ -37,7 +37,7 @@ public:
 
     std::string robot_name_;
     const int dof_num_;
-    Eigen::Matrix<float, Eigen::Dynamic, 5> joint_cmd_;
+    MatXf joint_cmd_;
     std::atomic<bool> start_flag_;
     rclcpp::Node::SharedPtr node_;
 
@@ -101,7 +101,7 @@ public:
      *                  torque = kp * (qDes - q) + kd * (vDes - v) + tff
      * @param  input       a dof_num*5 matrix and each column represent kp, goal_angle_pos, kd, goal_vel, torque_feedforward
      */
-    virtual void SetJointCommand(Eigen::Matrix<float, Eigen::Dynamic, 5> input) = 0;
+    virtual void SetJointCommand(MatXf input) = 0;
 
     virtual MatXf GetJointCommand(){
         return joint_cmd_;
