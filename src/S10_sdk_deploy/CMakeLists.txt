@@ -82,8 +82,8 @@ endif()
 
 set(S10_RL_DEPLOY_SOURCES
   main.cpp
-  state_machine/state_machine_base.cpp
   state_machine/quadruped_wheel/qw_state_machine.cpp
+  state_machine/state_machine_base.cpp
   state_machine/quadruped_wheel/standup_state.cpp
   interface/user_command/gamepad_interface.cpp
   interface/user_command/keyboard_interface.cpp
@@ -127,9 +127,14 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18.0")
     set_source_files_properties(run_policy/s10_policy_runner.cpp interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/rcl_runtime.cpp PROPERTIES UNITY_GROUP "g3")
   endif()
 else()
+  if(_s10_jobs GREATER_EQUAL 6)
+    set(_s10_fallback_batch 3)
+  else()
+    set(_s10_fallback_batch 5)
+  endif()
   set_target_properties(rl_deploy PROPERTIES
     UNITY_BUILD ON
-    UNITY_BUILD_BATCH_SIZE 4
+    UNITY_BUILD_BATCH_SIZE ${_s10_fallback_batch}
   )
 endif()
 

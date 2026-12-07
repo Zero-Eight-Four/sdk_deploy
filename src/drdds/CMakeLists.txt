@@ -58,6 +58,7 @@ set(_drdds_unity_targets
   ${PROJECT_NAME}__rosidl_typesupport_c
   ${PROJECT_NAME}__rosidl_typesupport_cpp
   ${PROJECT_NAME}__rosidl_generator_py
+  ${PROJECT_NAME}__python
 )
 
 foreach(_ut ${_drdds_unity_targets})
