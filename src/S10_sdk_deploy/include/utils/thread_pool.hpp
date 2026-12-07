@@ -35,6 +35,11 @@ public:
                         if (this->head_ == this->tasks.size()) {
                             this->tasks.clear();
                             this->head_ = 0;
+                        } else if (this->head_ >= 64 && this->head_ * 2 >= this->tasks.size()) {
+                            this->tasks.erase(
+                                this->tasks.begin(),
+                                this->tasks.begin() + static_cast<std::ptrdiff_t>(this->head_));
+                            this->head_ = 0;
                         }
                     }
                     task->run();

@@ -8,7 +8,7 @@ set -euo pipefail
 
 BASELINE_REF="aebe93a7db39ecfec01af40ba269b8456b733d94"
 TARGET_REF="HEAD"
-ROUNDS=3
+ROUNDS=5
 JOBS=""
 
 ARCH="$(uname -m)"
@@ -25,7 +25,7 @@ Usage: scripts/benchmark_s10_build.sh [OPTIONS]
 Options:
   --baseline <ref>       Git ref/commit for baseline (default: aebe93a7db39ecfec01af40ba269b8456b733d94)
   --target <ref>         Git ref/commit for optimized target (default: HEAD)
-  --rounds <N>           Number of paired interleaved rounds (default: 3)
+  --rounds <N>           Number of paired interleaved rounds (default: 5)
   --platform <x86|arm>   Target BUILD_PLATFORM (default: auto-detected from uname -m)
   --jobs <N>             Parallel build jobs (sets MAKEFLAGS=-jN & CMAKE_BUILD_PARALLEL_LEVEL=N)
   -h, --help             Show this help message

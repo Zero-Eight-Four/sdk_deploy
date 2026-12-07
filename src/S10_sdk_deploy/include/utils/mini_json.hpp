@@ -56,6 +56,8 @@ public:
     const Value& operator[](const char* key) const { return operator[](std::string(key)); }
     const Value& operator[](size_t idx) const;
     const Value& operator[](int idx) const { return operator[](static_cast<size_t>(idx)); }
+    Value& operator[](size_t idx);
+    Value& operator[](int idx) { return operator[](static_cast<size_t>(idx)); }
 
     const ArrayType& as_array() const;
     ArrayType& as_array_mut();

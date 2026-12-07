@@ -50,6 +50,8 @@ include_directories(
   interface/network
   state_machine
   run_policy
+  ${THIRD_PARTY}/eigen/
+  ${THIRD_PARTY}/gamepad/include
   ${THIRD_PARTY}/onnxruntime/${BUILD_PLATFORM}/include
 )
 
@@ -162,9 +164,9 @@ install(TARGETS rl_deploy
   DESTINATION lib/${PROJECT_NAME}
 )
 
-# 确保同一秒内连续修改并重建时，安装目录二进制与最新构建产物保持严格一致
+# 确保同一秒内连续修改并重建时，安装目录二进制与最新构建产物保持严格一致（不破坏 --symlink-install 符号链接）
 install(CODE
-  "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"$<TARGET_FILE:rl_deploy>\" \"\${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/rl_deploy\")"
+  "if(NOT IS_SYMLINK \"\${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/rl_deploy\")\n  execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"$<TARGET_FILE:rl_deploy>\" \"\${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/rl_deploy\")\nendif()"
 )
 
 ament_package()

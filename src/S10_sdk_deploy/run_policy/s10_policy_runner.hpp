@@ -22,6 +22,7 @@
 
 class S10PolicyRunner : public PolicyRunnerBase {
 private:
+    // Default kp_/kd_ gains are defined in run_policy/s10_policy_gains.cpp (GetS10PolicyGains()) for fast incremental tuning.
     VecXf kp_, kd_;
     VecXf dof_default_eigen_policy, dof_default_eigen_robot;
     Vec3f max_cmd_vel_, gravity_direction = Vec3f(0., 0., -1.);

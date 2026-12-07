@@ -318,6 +318,13 @@ const Value& Value::operator[](size_t idx) const {
     return arr_val_[idx];
 }
 
+Value& Value::operator[](size_t idx) {
+    if (kind_ != Kind::Array || idx >= arr_val_.size()) {
+        throw std::runtime_error("JSON array index out of bounds");
+    }
+    return arr_val_[idx];
+}
+
 const Value::ArrayType& Value::as_array() const {
     if (kind_ != Kind::Array) throw std::runtime_error("JSON value is not an array");
     return arr_val_;
