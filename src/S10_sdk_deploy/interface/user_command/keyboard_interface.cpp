@@ -1,7 +1,6 @@
 #include "keyboard_interface.hpp"
 
 #include <cctype>
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -29,9 +28,8 @@ inline void ClipNumber(float& num, float low, float high) {
 }
 
 inline double GetCurrentTimeStamp() {
-    static auto start = std::chrono::steady_clock::now();
-    auto now = std::chrono::steady_clock::now();
-    return std::chrono::duration<double, std::milli>(now - start).count();
+    static const double start_ms = s10_posix::monotonic_ms();
+    return s10_posix::monotonic_ms() - start_ms;
 }
 
 void setup_raw_mode() {
@@ -69,7 +67,7 @@ KeyboardInterface::~KeyboardInterface() {
 void KeyboardInterface::Start() {
     if (running_) return;
     running_ = true;
-    kb_thread_ = std::thread(&KeyboardInterface::keyboard_loop, this);
+    kb_thread_ = s10_posix::Thread([this]() { keyboard_loop(); });
 }
 
 void KeyboardInterface::Stop() {
@@ -79,7 +77,7 @@ void KeyboardInterface::Stop() {
     }
 
     {
-        std::lock_guard<std::mutex> lock(keys_mutex_);
+        s10_posix::LockGuard lock(keys_mutex_);
         std::memset(impl_->held_keys, 0, sizeof(impl_->held_keys));
         std::memset(impl_->last_seen_time, 0, sizeof(impl_->last_seen_time));
     }
@@ -141,7 +139,7 @@ void KeyboardInterface::keyboard_loop() {
         side = 0.0f;
         yaw = 0.0f;
 
-        std::lock_guard<std::mutex> lock(keys_mutex_);
+        s10_posix::LockGuard lock(keys_mutex_);
 
         if (impl_->held_keys[static_cast<unsigned char>('w')]) fwd += max_forward_;
         if (impl_->held_keys[static_cast<unsigned char>('s')]) fwd -= max_forward_;
@@ -169,14 +167,14 @@ void KeyboardInterface::keyboard_loop() {
             }
             unsigned char uk = static_cast<unsigned char>(k);
             if (is_vel_key(k) && uk < 128) {
-                std::lock_guard<std::mutex> lock(keys_mutex_);
+                s10_posix::LockGuard lock(keys_mutex_);
                 impl_->held_keys[uk] = true;
                 impl_->last_seen_time[uk] = now;
             }
         }
 
         {
-            std::lock_guard<std::mutex> lock(keys_mutex_);
+            s10_posix::LockGuard lock(keys_mutex_);
             for (size_t idx = 0; idx < 128; ++idx) {
                 if (impl_->held_keys[idx] && now - impl_->last_seen_time[idx] > impl_->key_timeout_ms) {
                     impl_->held_keys[idx] = false;
@@ -194,7 +192,7 @@ void KeyboardInterface::keyboard_loop() {
         usr_cmd_->side_vel_scale     = side;
         usr_cmd_->turnning_vel_scale = yaw;
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        s10_posix::sleep_ms(5);
     }
 
     restore_terminal();

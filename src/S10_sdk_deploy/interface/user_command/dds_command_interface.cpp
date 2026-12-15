@@ -4,7 +4,6 @@
 #include <drdds/msg/steer.h>
 #include <std_msgs/msg/string.h>
 
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -49,7 +48,7 @@ DdsCommandInterface::~DdsCommandInterface() {
 
 void DdsCommandInterface::SteerCallbackRaw(const void* raw_msg) {
     const auto* msg = static_cast<const drdds__msg__Steer*>(raw_msg);
-    std::lock_guard<std::mutex> lock(cmd_mutex_);
+    s10_posix::LockGuard lock(cmd_mutex_);
     // 轴指令映射：参考 basic_server cmdHandle_Steer
     //   x → 前后(forward), y → 左右(side), yaw → 偏航(turnning)
     usr_cmd_->forward_vel_scale = msg->data.x;
@@ -57,10 +56,10 @@ void DdsCommandInterface::SteerCallbackRaw(const void* raw_msg) {
     usr_cmd_->turnning_vel_scale = msg->data.yaw;
 
     // 周期性打印轴指令（降频）
-    static auto last_print = std::chrono::steady_clock::now();
-    auto now = std::chrono::steady_clock::now();
-    if (std::chrono::duration<double>(now - last_print).count() >= 0.5) {
-        last_print = now;
+    static int64_t last_print_ns = s10_posix::monotonic_ns();
+    const int64_t now_ns = s10_posix::monotonic_ns();
+    if (now_ns - last_print_ns >= 500000000LL) {
+        last_print_ns = now_ns;
         std::printf("[DDS] Steer X=%g Y=%g Yaw=%g\n",
                     static_cast<double>(usr_cmd_->forward_vel_scale),
                     static_cast<double>(usr_cmd_->side_vel_scale),
@@ -71,7 +70,7 @@ void DdsCommandInterface::SteerCallbackRaw(const void* raw_msg) {
 
 void DdsCommandInterface::KeyCallbackRaw(const void* raw_msg) {
     const auto* msg = static_cast<const std_msgs__msg__String*>(raw_msg);
-    std::lock_guard<std::mutex> lock(cmd_mutex_);
+    s10_posix::LockGuard lock(cmd_mutex_);
     const std::string keyStr(msg->data.data ? msg->data.data : "", msg->data.size);
     std::printf("[DDS] Key: %s\n", keyStr.c_str());
 

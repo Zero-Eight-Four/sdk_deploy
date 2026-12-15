@@ -30,8 +30,23 @@ find_program(Python3_EXECUTABLE NAMES python3)
 if(Python3_EXECUTABLE AND NOT TARGET Python3::Interpreter)
   set(PYTHON_EXECUTABLE "${Python3_EXECUTABLE}" CACHE FILEPATH "" FORCE)
   set(Python3_FOUND TRUE)
+  set(Python3_Interpreter_FOUND TRUE)
+  set(PYTHONINTERP_FOUND TRUE)
   add_executable(Python3::Interpreter IMPORTED)
   set_target_properties(Python3::Interpreter PROPERTIES IMPORTED_LOCATION "${Python3_EXECUTABLE}")
+endif()
+
+set_property(GLOBAL PROPERTY _S10_PY3_DEDUP_ACTIVE TRUE)
+if(NOT COMMAND _find_package)
+  macro(find_package pkg)
+    get_property(_s10_py3_dedup GLOBAL PROPERTY _S10_PY3_DEDUP_ACTIVE)
+    if(_s10_py3_dedup AND ("${pkg}" STREQUAL "Python3" OR "${pkg}" STREQUAL "PythonInterp")
+       AND TARGET Python3::Interpreter AND PYTHONINTERP_FOUND AND PYTHON_EXECUTABLE)
+      # Python3::Interpreter already populated upfront.
+    else()
+      _find_package(${pkg} ${ARGN})
+    endif()
+  endmacro()
 endif()
 
 # 查找轻量化 C 运行时依赖（替代重型 rclcpp 模板头文件；rcutils/rmw/rosidl_runtime_c 由 rcl 传递导出）
@@ -99,12 +114,14 @@ set(S10_RL_DEPLOY_SOURCES
   interface/robot/hardware/dds_interface.cpp
   interface/robot/hardware/s10_interface.cpp
   include/utils/rcl_runtime.cpp
-  # Standalone (SKIP_UNITY_BUILD_INCLUSION ON) 以保持高频调参单文件极速增量编译
+  # Standalone (SKIP_UNITY_BUILD_INCLUSION ON) 以保证显式实例化与高频调参单文件增量编译安全
+  include/types/s10_math.cpp
   state_machine/parameters/s10_control_parameters.cpp
   run_policy/s10_policy_gains.cpp
 )
 
 add_executable(rl_deploy ${S10_RL_DEPLOY_SOURCES})
+target_compile_definitions(rl_deploy PRIVATE S10_MATH_EXTERN_TEMPLATE)
 
 if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18.0")
   set_target_properties(rl_deploy PROPERTIES
@@ -114,17 +131,16 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18.0")
   if(_s10_jobs GREATER_EQUAL 6)
     set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp PROPERTIES UNITY_GROUP "g0")
     set_source_files_properties(interface/user_command/gamepad_interface.cpp PROPERTIES UNITY_GROUP "g1")
-    set_source_files_properties(interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp PROPERTIES UNITY_GROUP "g2")
-    set_source_files_properties(run_policy/s10_policy_runner.cpp interface/user_command/dds_command_interface.cpp PROPERTIES UNITY_GROUP "g3")
-    set_source_files_properties(interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp PROPERTIES UNITY_GROUP "g4")
-    set_source_files_properties(include/utils/mini_json.cpp interface/user_command/keyboard_interface.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g5")
-    set_source_files_properties(include/utils/rcl_runtime.cpp state_machine/quadruped_wheel/rl_control_state.cpp PROPERTIES UNITY_GROUP "g6")
-    set_source_files_properties(include/utils/safe_controller.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp PROPERTIES UNITY_GROUP "g7")
+    set_source_files_properties(include/utils/mini_json.cpp interface/user_command/keyboard_interface.cpp PROPERTIES UNITY_GROUP "g2")
+    set_source_files_properties(interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp PROPERTIES UNITY_GROUP "g3")
+    set_source_files_properties(run_policy/s10_policy_runner.cpp state_machine/quadruped_wheel/rl_control_state.cpp PROPERTIES UNITY_GROUP "g4")
+    set_source_files_properties(interface/user_command/dds_command_interface.cpp interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/rcl_runtime.cpp PROPERTIES UNITY_GROUP "g5")
+    set_source_files_properties(include/utils/safe_controller.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g6")
   else()
-    set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/standup_state.cpp include/utils/safe_controller.cpp PROPERTIES UNITY_GROUP "g0")
-    set_source_files_properties(interface/user_command/gamepad_interface.cpp interface/user_command/keyboard_interface.cpp interface/user_command/dds_command_interface.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g1")
-    set_source_files_properties(include/utils/mini_json.cpp state_machine/quadruped_wheel/rl_control_state.cpp interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp PROPERTIES UNITY_GROUP "g2")
-    set_source_files_properties(run_policy/s10_policy_runner.cpp interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/rcl_runtime.cpp PROPERTIES UNITY_GROUP "g3")
+    set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/standup_state.cpp include/utils/safe_controller.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/liedown_state.cpp interface/user_command/keyboard_interface.cpp PROPERTIES UNITY_GROUP "g0")
+    set_source_files_properties(interface/user_command/gamepad_interface.cpp include/utils/mini_json.cpp PROPERTIES UNITY_GROUP "g1")
+    set_source_files_properties(interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp state_machine/quadruped_wheel/rl_control_state.cpp run_policy/s10_policy_runner.cpp PROPERTIES UNITY_GROUP "g2")
+    set_source_files_properties(interface/user_command/dds_command_interface.cpp interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/rcl_runtime.cpp PROPERTIES UNITY_GROUP "g3")
   endif()
 else()
   if(_s10_jobs GREATER_EQUAL 6)
@@ -139,6 +155,7 @@ else()
 endif()
 
 set_source_files_properties(
+  include/types/s10_math.cpp
   state_machine/parameters/s10_control_parameters.cpp
   run_policy/s10_policy_gains.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
@@ -175,3 +192,4 @@ install(CODE
 )
 
 ament_package()
+set_property(GLOBAL PROPERTY _S10_PY3_DEDUP_ACTIVE FALSE)

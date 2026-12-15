@@ -3,15 +3,14 @@
 
 #include "user_command_interface.h"
 #include "custom_types.h"
+#include "posix_compat.hpp"
 #include <atomic>
-#include <mutex>
-#include <thread>
 
 class KeyboardInterface : public interface::UserCommandInterface {
 private:
     std::atomic<bool> running_{false};
-    std::thread kb_thread_;
-    mutable std::mutex keys_mutex_;
+    s10_posix::Thread kb_thread_;
+    mutable s10_posix::Mutex keys_mutex_;
 
     float max_forward_ = 1.0f;
     float max_side_    = 0.6f;

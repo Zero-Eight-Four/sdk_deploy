@@ -64,7 +64,7 @@ StateMachineBase::StateMachineBase(const RobotType &robot_type) : robot_type_(ro
 StateMachineBase::~StateMachineBase() = default;
 
 void StateMachineBase::Run() {
-    run_thread_ = std::thread(&StateMachineBase::RunThread, this);
+    run_thread_ = s10_posix::Thread([this]() { RunThread(); });
     rclcpp::spin(ri_ptr_->get_node());
 
     if (run_thread_.joinable()) {

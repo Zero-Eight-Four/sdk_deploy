@@ -13,8 +13,8 @@
 
 #include "user_command_interface.h"
 #include "rcl_runtime.hpp"
+#include "posix_compat.hpp"
 
-#include <mutex>
 #include <string>
 
 using namespace interface;
@@ -26,7 +26,7 @@ private:
     s10_rcl::SubHandle steer_sub_;
     s10_rcl::SubHandle key_sub_;
 
-    std::mutex cmd_mutex_;
+    s10_posix::Mutex cmd_mutex_;
 
     void SteerCallbackRaw(const void* raw_msg);
     void KeyCallbackRaw(const void* raw_msg);

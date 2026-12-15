@@ -394,6 +394,48 @@ def _generate_introspection_cpp_fwd(build_dir: str, out_path: str) -> None:
         fh.write(new_txt)
 
 
+_STATIC_DEF_RE = re.compile(
+    r"^static\s+(?:const\s+)?[A-Za-z0-9_]+\s+(?:\*\s*)*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*(?:=|\()",
+    re.M,
+)
+_C_TOKEN_RE = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/|(?:->|\.)\s*[A-Za-z_][A-Za-z0-9_]*|\b([A-Za-z_][A-Za-z0-9_]*)\b'
+)
+
+
+def _make_description_c_unity_safe(build_dir: str) -> None:
+    """Disambiguate file-scope static globals in *__description.c for safe Unity builds."""
+    c_gen_dir = os.path.join(build_dir, "rosidl_generator_c")
+    if not os.path.isdir(c_gen_dir):
+        return
+    desc_files: list[str] = []
+    for root, _, files in os.walk(c_gen_dir):
+        for fn in files:
+            if fn.endswith("__description.c"):
+                desc_files.append(os.path.join(root, fn))
+    desc_files.sort()
+
+    for idx, fp in enumerate(desc_files):
+        txt = open(fp, "r", encoding="utf-8").read()
+        if txt.startswith("/* drdds-unity-safe */"):
+            continue
+        static_names = set(_STATIC_DEF_RE.findall(txt))
+        if not static_names:
+            continue
+        suffix = f"__u{idx}"
+
+        def _repl(m: re.Match[str]) -> str:
+            ident = m.group(1)
+            if ident is not None and ident in static_names:
+                return f"{ident}{suffix}"
+            return m.group(0)
+
+        new_txt = "/* drdds-unity-safe */\n" + _C_TOKEN_RE.sub(_repl, txt)
+        if new_txt != txt:
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(new_txt)
+
+
 def _sync_stamp(stamp_path: str, input_files: set[str], build_dir: str) -> None:
     max_in_ns = 0
     for f in input_files:
@@ -453,6 +495,7 @@ def main() -> int:
     _run_wave_parallel(wave2, max_workers)
 
     build_dir = os.path.dirname(os.path.abspath(args.manifest))
+    _make_description_c_unity_safe(build_dir)
     if args.fwd_hdr:
         _generate_introspection_cpp_fwd(build_dir, args.fwd_hdr)
 

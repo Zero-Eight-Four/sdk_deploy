@@ -185,15 +185,7 @@ struct Vec4 {
 
     RowVecProxy<T> transpose() const { return RowVecProxy<T>{v, 4}; }
 
-    VecX<T> replicate(int row_factor, int col_factor) const {
-        (void)col_factor;
-        VecX<T> out(4 * row_factor);
-        T* dst = out.data();
-        for (int r = 0; r < row_factor; ++r) {
-            for (int i = 0; i < 4; ++i) dst[r * 4 + i] = v[i];
-        }
-        return out;
-    }
+    VecX<T> replicate(int row_factor, int col_factor) const;
 
     template <typename U, typename = std::enable_if_t<std::is_arithmetic_v<U>>>
     CommaInitializer<T> operator<<(U val) {
@@ -230,30 +222,11 @@ struct VecSegment {
     T& operator()(int i) { return ptr_[i]; }
     const T& operator()(int i) const { return ptr_[i]; }
 
-    void setZero() {
-        for (int i = 0; i < len_; ++i) ptr_[i] = T(0);
-    }
+    void setZero();
 
-    VecSegment& operator=(const VecSegment& o) {
-        if (this != &o) {
-            const int n = detail::min_int(len_, o.len_);
-            for (int i = 0; i < n; ++i) ptr_[i] = o.ptr_[i];
-        }
-        return *this;
-    }
-
-    VecSegment& operator=(const ConstVecSegment<T>& o) {
-        const int n = detail::min_int(len_, o.len_);
-        for (int i = 0; i < n; ++i) ptr_[i] = o.ptr_[i];
-        return *this;
-    }
-
-    VecSegment& operator=(const VecX<T>& o) {
-        const int n = detail::min_int(len_, o.size());
-        const T* src = o.data();
-        for (int i = 0; i < n; ++i) ptr_[i] = src[i];
-        return *this;
-    }
+    VecSegment& operator=(const VecSegment& o);
+    VecSegment& operator=(const ConstVecSegment<T>& o);
+    VecSegment& operator=(const VecX<T>& o);
 
     operator VecX<T>() const;
 };
@@ -270,83 +243,20 @@ struct VecX {
 
     VecX() = default;
     ~VecX() { delete[] heap_; }
-    VecX(const VecX& o) { *this = o; }
-    VecX(VecX&& o) noexcept : size_(o.size_), heap_cap_(o.heap_cap_), heap_(o.heap_) {
-        if (size_ <= kSboCap) {
-            for (int i = 0; i < size_; ++i) sbo_[i] = o.sbo_[i];
-        }
-        o.size_ = 0;
-        o.heap_cap_ = 0;
-        o.heap_ = nullptr;
-    }
-    VecX& operator=(const VecX& o) {
-        if (this == &o) return *this;
-        resize(o.size_);
-        const T* src = o.data();
-        T* dst = data();
-        for (int i = 0; i < size_; ++i) dst[i] = src[i];
-        return *this;
-    }
-    VecX& operator=(VecX&& o) noexcept {
-        if (this == &o) return *this;
-        delete[] heap_;
-        size_ = o.size_;
-        heap_cap_ = o.heap_cap_;
-        heap_ = o.heap_;
-        if (size_ <= kSboCap) {
-            for (int i = 0; i < size_; ++i) sbo_[i] = o.sbo_[i];
-        }
-        o.size_ = 0;
-        o.heap_cap_ = 0;
-        o.heap_ = nullptr;
-        return *this;
-    }
-    explicit VecX(int n) { setZero(n); }
-    VecX(const ConstVecSegment<T>& seg) {
-        resize(seg.len_);
-        T* dst = data();
-        for (int i = 0; i < seg.len_; ++i) dst[i] = seg.ptr_[i];
-    }
-    VecX(const VecSegment<T>& seg) {
-        resize(seg.len_);
-        T* dst = data();
-        for (int i = 0; i < seg.len_; ++i) dst[i] = seg.ptr_[i];
-    }
+    VecX(const VecX& o);
+    VecX(VecX&& o) noexcept;
+    VecX& operator=(const VecX& o);
+    VecX& operator=(VecX&& o) noexcept;
+    explicit VecX(int n);
+    VecX(const ConstVecSegment<T>& seg);
+    VecX(const VecSegment<T>& seg);
 
-    static VecX Zero(int n) {
-        VecX v;
-        v.setZero(n);
-        return v;
-    }
+    static VecX Zero(int n);
+    static VecX Ones(int n);
 
-    static VecX Ones(int n) {
-        VecX v;
-        v.resize(n);
-        detail::fill_val(v.data(), n, T(1));
-        return v;
-    }
-
-    void resize(int n) {
-        if (n > kSboCap && n > heap_cap_) {
-            T* new_buf = new T[static_cast<std::size_t>(n)]();
-            const int copy_n = size_ < n ? size_ : n;
-            const T* old = data();
-            for (int i = 0; i < copy_n; ++i) new_buf[i] = old[i];
-            delete[] heap_;
-            heap_ = new_buf;
-            heap_cap_ = n;
-        }
-        size_ = n;
-    }
-
-    void setZero() {
-        detail::fill_val(data(), size_, T(0));
-    }
-
-    void setZero(int n) {
-        resize(n);
-        setZero();
-    }
+    void resize(int n);
+    void setZero();
+    void setZero(int n);
 
     int size() const { return size_; }
     int rows() const { return size_; }
@@ -365,48 +275,9 @@ struct VecX {
 
     RowVecProxy<T> transpose() const { return RowVecProxy<T>{data(), size_}; }
 
-    T norm() const {
-        const T* p = data();
-        T acc = T(0);
-        for (int i = 0; i < size_; ++i) acc += p[i] * p[i];
-        return detail::sqrt_val(acc);
-    }
-
-    T maxCoeff(Index* idx = nullptr) const {
-        const T* p = data();
-        if (size_ <= 0) {
-            if (idx) *idx = 0;
-            return T(0);
-        }
-        Index best_i = 0;
-        T best_v = p[0];
-        for (int i = 1; i < size_; ++i) {
-            if (p[i] > best_v) {
-                best_v = p[i];
-                best_i = i;
-            }
-        }
-        if (idx) *idx = best_i;
-        return best_v;
-    }
-
-    T minCoeff(Index* idx = nullptr) const {
-        const T* p = data();
-        if (size_ <= 0) {
-            if (idx) *idx = 0;
-            return T(0);
-        }
-        Index best_i = 0;
-        T best_v = p[0];
-        for (int i = 1; i < size_; ++i) {
-            if (p[i] < best_v) {
-                best_v = p[i];
-                best_i = i;
-            }
-        }
-        if (idx) *idx = best_i;
-        return best_v;
-    }
+    T norm() const;
+    T maxCoeff(Index* idx = nullptr) const;
+    T minCoeff(Index* idx = nullptr) const;
 
     template <typename U, typename = std::enable_if_t<std::is_arithmetic_v<U>>>
     CommaInitializer<T> operator<<(U val) {
@@ -433,56 +304,12 @@ struct VecX {
         return init;
     }
 
-    VecX operator*(T s) const {
-        VecX out;
-        out.resize(size_);
-        const T* src = data();
-        T* dst = out.data();
-        for (int i = 0; i < size_; ++i) dst[i] = src[i] * s;
-        return out;
-    }
-
-    VecX operator+(const VecX& o) const {
-        VecX out;
-        out.resize(size_);
-        const T* a = data();
-        const T* b = o.data();
-        T* dst = out.data();
-        for (int i = 0; i < size_; ++i) dst[i] = a[i] + b[i];
-        return out;
-    }
-
-    VecX operator-(const VecX& o) const {
-        VecX out;
-        out.resize(size_);
-        const T* a = data();
-        const T* b = o.data();
-        T* dst = out.data();
-        for (int i = 0; i < size_; ++i) dst[i] = a[i] - b[i];
-        return out;
-    }
-
-    VecX& operator*=(T s) {
-        T* dst = data();
-        for (int i = 0; i < size_; ++i) dst[i] *= s;
-        return *this;
-    }
-
-    VecX& operator+=(const VecX& o) {
-        T* dst = data();
-        const T* src = o.data();
-        const int n = detail::min_int(size_, o.size_);
-        for (int i = 0; i < n; ++i) dst[i] += src[i];
-        return *this;
-    }
-
-    VecX& operator-=(const VecX& o) {
-        T* dst = data();
-        const T* src = o.data();
-        const int n = detail::min_int(size_, o.size_);
-        for (int i = 0; i < n; ++i) dst[i] -= src[i];
-        return *this;
-    }
+    VecX operator*(T s) const;
+    VecX operator+(const VecX& o) const;
+    VecX operator-(const VecX& o) const;
+    VecX& operator*=(T s);
+    VecX& operator+=(const VecX& o);
+    VecX& operator-=(const VecX& o);
 };
 
 template <typename T>
@@ -508,16 +335,6 @@ inline Vec3<T> operator*(U s, const Vec3<T>& a) {
 template <typename T, typename U, typename = std::enable_if_t<std::is_arithmetic_v<U> && !std::is_same_v<T, U>>>
 inline Vec3<T> operator*(const Vec3<T>& a, U s) {
     return a * static_cast<T>(s);
-}
-
-template <typename T>
-inline ConstVecSegment<T>::operator VecX<T>() const {
-    return VecX<T>(*this);
-}
-
-template <typename T>
-inline VecSegment<T>::operator VecX<T>() const {
-    return VecX<T>(*this);
 }
 
 template <typename T>
@@ -550,54 +367,14 @@ struct Mat3 {
     T& operator()(int r, int c) { return m[r][c]; }
     const T& operator()(int r, int c) const { return m[r][c]; }
 
-    Mat3 inverse() const {
-        const T a = m[0][0], b = m[0][1], c = m[0][2];
-        const T d = m[1][0], e = m[1][1], f = m[1][2];
-        const T g = m[2][0], h = m[2][1], i = m[2][2];
-
-        const T c00 = e * i - f * h;
-        const T c01 = -(d * i - f * g);
-        const T c02 = d * h - e * g;
-        const T c10 = -(b * i - c * h);
-        const T c11 = a * i - c * g;
-        const T c12 = -(a * h - b * g);
-        const T c20 = b * f - c * e;
-        const T c21 = -(a * f - c * d);
-        const T c22 = a * e - b * d;
-
-        const T det = a * c00 + b * c01 + c * c02;
-        if (det == T(0)) return Zero();
-        const T inv_det = T(1) / det;
-
-        Mat3 out;
-        out.m[0][0] = c00 * inv_det;
-        out.m[0][1] = c10 * inv_det;
-        out.m[0][2] = c20 * inv_det;
-        out.m[1][0] = c01 * inv_det;
-        out.m[1][1] = c11 * inv_det;
-        out.m[1][2] = c21 * inv_det;
-        out.m[2][0] = c02 * inv_det;
-        out.m[2][1] = c12 * inv_det;
-        out.m[2][2] = c22 * inv_det;
-        return out;
-    }
-
+    Mat3 inverse() const;
     Vec3<T> operator*(const Vec3<T>& x) const {
         return Vec3<T>(
             m[0][0] * x.v[0] + m[0][1] * x.v[1] + m[0][2] * x.v[2],
             m[1][0] * x.v[0] + m[1][1] * x.v[1] + m[1][2] * x.v[2],
             m[2][0] * x.v[0] + m[2][1] * x.v[1] + m[2][2] * x.v[2]);
     }
-
-    Mat3 operator*(const Mat3& o) const {
-        Mat3 out;
-        for (int r = 0; r < 3; ++r) {
-            for (int c = 0; c < 3; ++c) {
-                out.m[r][c] = m[r][0] * o.m[0][c] + m[r][1] * o.m[1][c] + m[r][2] * o.m[2][c];
-            }
-        }
-        return out;
-    }
+    Mat3 operator*(const Mat3& o) const;
 };
 
 template <typename T>
@@ -605,12 +382,7 @@ struct MatColProxy {
     MatX<T>* mat_;
     int col_;
 
-    MatColProxy& operator=(const VecX<T>& v) {
-        const int n = detail::min_int(mat_->rows_, v.size());
-        const T* src = v.data();
-        for (int r = 0; r < n; ++r) (*mat_)(r, col_) = src[r];
-        return *this;
-    }
+    MatColProxy& operator=(const VecX<T>& v);
 };
 
 template <typename T>
@@ -618,18 +390,8 @@ struct MatRowProxy {
     MatX<T>* mat_;
     int row_;
 
-    MatRowProxy& operator=(const RowVecProxy<T>& v) {
-        const int n = detail::min_int(mat_->cols_, v.size());
-        for (int c = 0; c < n; ++c) (*mat_)(row_, c) = v(c);
-        return *this;
-    }
-
-    MatRowProxy& operator=(const VecX<T>& v) {
-        const int n = detail::min_int(mat_->cols_, v.size());
-        const T* src = v.data();
-        for (int c = 0; c < n; ++c) (*mat_)(row_, c) = src[c];
-        return *this;
-    }
+    MatRowProxy& operator=(const RowVecProxy<T>& v);
+    MatRowProxy& operator=(const VecX<T>& v);
 };
 
 template <typename T>
@@ -644,64 +406,17 @@ struct MatX {
 
     MatX() = default;
     ~MatX() { delete[] heap_; }
-    MatX(const MatX& o) { *this = o; }
-    MatX(MatX&& o) noexcept : rows_(o.rows_), cols_(o.cols_), heap_cap_(o.heap_cap_), heap_(o.heap_) {
-        const int total = rows_ * cols_;
-        if (total <= kSboCap) {
-            for (int i = 0; i < total; ++i) sbo_[i] = o.sbo_[i];
-        }
-        o.rows_ = 0;
-        o.cols_ = 0;
-        o.heap_cap_ = 0;
-        o.heap_ = nullptr;
-    }
-    MatX& operator=(const MatX& o) {
-        if (this == &o) return *this;
-        resize(o.rows_, o.cols_);
-        const int total = rows_ * cols_;
-        const T* src = o.data();
-        T* dst = data();
-        for (int i = 0; i < total; ++i) dst[i] = src[i];
-        return *this;
-    }
-    MatX& operator=(MatX&& o) noexcept {
-        if (this == &o) return *this;
-        delete[] heap_;
-        rows_ = o.rows_;
-        cols_ = o.cols_;
-        heap_cap_ = o.heap_cap_;
-        heap_ = o.heap_;
-        const int total = rows_ * cols_;
-        if (total <= kSboCap) {
-            for (int i = 0; i < total; ++i) sbo_[i] = o.sbo_[i];
-        }
-        o.rows_ = 0;
-        o.cols_ = 0;
-        o.heap_cap_ = 0;
-        o.heap_ = nullptr;
-        return *this;
-    }
-    MatX(int r, int c) { setZero(r, c); }
+    MatX(const MatX& o);
+    MatX(MatX&& o) noexcept;
+    MatX& operator=(const MatX& o);
+    MatX& operator=(MatX&& o) noexcept;
+    MatX(int r, int c);
 
     static MatX Zero(int r, int c) { return MatX(r, c); }
 
-    void resize(int r, int c) {
-        rows_ = r;
-        cols_ = c;
-        const int total = r * c;
-        if (total > kSboCap && total > heap_cap_) {
-            delete[] heap_;
-            heap_ = new T[static_cast<std::size_t>(total)]();
-            heap_cap_ = total;
-        }
-    }
-
-    void setZero() { detail::fill_val(data(), rows_ * cols_, T(0)); }
-
-    void setZero(int r, int c) {
-        resize(r, c);
-        setZero();
-    }
+    void resize(int r, int c);
+    void setZero();
+    void setZero(int r, int c);
 
     int rows() const { return rows_; }
     int cols() const { return cols_; }
@@ -715,6 +430,424 @@ struct MatX {
     MatColProxy<T> col(int c) { return MatColProxy<T>{this, c}; }
     MatRowProxy<T> row(int r) { return MatRowProxy<T>{this, r}; }
 };
+
+#if !defined(S10_MATH_EXTERN_TEMPLATE) || defined(S10_MATH_IMPLEMENTATION)
+
+template <typename T>
+VecX<T> Vec4<T>::replicate(int row_factor, int col_factor) const {
+    (void)col_factor;
+    VecX<T> out(4 * row_factor);
+    T* dst = out.data();
+    for (int r = 0; r < row_factor; ++r) {
+        for (int i = 0; i < 4; ++i) dst[r * 4 + i] = v[i];
+    }
+    return out;
+}
+
+template <typename T>
+ConstVecSegment<T>::operator VecX<T>() const {
+    return VecX<T>(*this);
+}
+
+template <typename T>
+void VecSegment<T>::setZero() {
+    for (int i = 0; i < len_; ++i) ptr_[i] = T(0);
+}
+
+template <typename T>
+VecSegment<T>& VecSegment<T>::operator=(const VecSegment& o) {
+    if (this != &o) {
+        const int n = detail::min_int(len_, o.len_);
+        for (int i = 0; i < n; ++i) ptr_[i] = o.ptr_[i];
+    }
+    return *this;
+}
+
+template <typename T>
+VecSegment<T>& VecSegment<T>::operator=(const ConstVecSegment<T>& o) {
+    const int n = detail::min_int(len_, o.len_);
+    for (int i = 0; i < n; ++i) ptr_[i] = o.ptr_[i];
+    return *this;
+}
+
+template <typename T>
+VecSegment<T>& VecSegment<T>::operator=(const VecX<T>& o) {
+    const int n = detail::min_int(len_, o.size());
+    const T* src = o.data();
+    for (int i = 0; i < n; ++i) ptr_[i] = src[i];
+    return *this;
+}
+
+template <typename T>
+VecSegment<T>::operator VecX<T>() const {
+    return VecX<T>(*this);
+}
+
+template <typename T>
+VecX<T>::VecX(const VecX& o) {
+    *this = o;
+}
+
+template <typename T>
+VecX<T>::VecX(VecX&& o) noexcept : size_(o.size_), heap_cap_(o.heap_cap_), heap_(o.heap_) {
+    if (size_ <= kSboCap) {
+        for (int i = 0; i < size_; ++i) sbo_[i] = o.sbo_[i];
+    }
+    o.size_ = 0;
+    o.heap_cap_ = 0;
+    o.heap_ = nullptr;
+}
+
+template <typename T>
+VecX<T>& VecX<T>::operator=(const VecX& o) {
+    if (this == &o) return *this;
+    resize(o.size_);
+    const T* src = o.data();
+    T* dst = data();
+    for (int i = 0; i < size_; ++i) dst[i] = src[i];
+    return *this;
+}
+
+template <typename T>
+VecX<T>& VecX<T>::operator=(VecX&& o) noexcept {
+    if (this == &o) return *this;
+    delete[] heap_;
+    size_ = o.size_;
+    heap_cap_ = o.heap_cap_;
+    heap_ = o.heap_;
+    if (size_ <= kSboCap) {
+        for (int i = 0; i < size_; ++i) sbo_[i] = o.sbo_[i];
+    }
+    o.size_ = 0;
+    o.heap_cap_ = 0;
+    o.heap_ = nullptr;
+    return *this;
+}
+
+template <typename T>
+VecX<T>::VecX(int n) {
+    setZero(n);
+}
+
+template <typename T>
+VecX<T>::VecX(const ConstVecSegment<T>& seg) {
+    resize(seg.len_);
+    T* dst = data();
+    for (int i = 0; i < seg.len_; ++i) dst[i] = seg.ptr_[i];
+}
+
+template <typename T>
+VecX<T>::VecX(const VecSegment<T>& seg) {
+    resize(seg.len_);
+    T* dst = data();
+    for (int i = 0; i < seg.len_; ++i) dst[i] = seg.ptr_[i];
+}
+
+template <typename T>
+VecX<T> VecX<T>::Zero(int n) {
+    VecX v;
+    v.setZero(n);
+    return v;
+}
+
+template <typename T>
+VecX<T> VecX<T>::Ones(int n) {
+    VecX v;
+    v.resize(n);
+    detail::fill_val(v.data(), n, T(1));
+    return v;
+}
+
+template <typename T>
+void VecX<T>::resize(int n) {
+    if (n > kSboCap && n > heap_cap_) {
+        T* new_buf = new T[static_cast<std::size_t>(n)]();
+        const int copy_n = size_ < n ? size_ : n;
+        const T* old = data();
+        for (int i = 0; i < copy_n; ++i) new_buf[i] = old[i];
+        delete[] heap_;
+        heap_ = new_buf;
+        heap_cap_ = n;
+    }
+    size_ = n;
+}
+
+template <typename T>
+void VecX<T>::setZero() {
+    detail::fill_val(data(), size_, T(0));
+}
+
+template <typename T>
+void VecX<T>::setZero(int n) {
+    resize(n);
+    setZero();
+}
+
+template <typename T>
+T VecX<T>::norm() const {
+    const T* p = data();
+    T acc = T(0);
+    for (int i = 0; i < size_; ++i) acc += p[i] * p[i];
+    return detail::sqrt_val(acc);
+}
+
+template <typename T>
+T VecX<T>::maxCoeff(Index* idx) const {
+    const T* p = data();
+    if (size_ <= 0) {
+        if (idx) *idx = 0;
+        return T(0);
+    }
+    Index best_i = 0;
+    T best_v = p[0];
+    for (int i = 1; i < size_; ++i) {
+        if (p[i] > best_v) {
+            best_v = p[i];
+            best_i = i;
+        }
+    }
+    if (idx) *idx = best_i;
+    return best_v;
+}
+
+template <typename T>
+T VecX<T>::minCoeff(Index* idx) const {
+    const T* p = data();
+    if (size_ <= 0) {
+        if (idx) *idx = 0;
+        return T(0);
+    }
+    Index best_i = 0;
+    T best_v = p[0];
+    for (int i = 1; i < size_; ++i) {
+        if (p[i] < best_v) {
+            best_v = p[i];
+            best_i = i;
+        }
+    }
+    if (idx) *idx = best_i;
+    return best_v;
+}
+
+template <typename T>
+VecX<T> VecX<T>::operator*(T s) const {
+    VecX out;
+    out.resize(size_);
+    const T* src = data();
+    T* dst = out.data();
+    for (int i = 0; i < size_; ++i) dst[i] = src[i] * s;
+    return out;
+}
+
+template <typename T>
+VecX<T> VecX<T>::operator+(const VecX& o) const {
+    VecX out;
+    out.resize(size_);
+    const T* a = data();
+    const T* b = o.data();
+    T* dst = out.data();
+    for (int i = 0; i < size_; ++i) dst[i] = a[i] + b[i];
+    return out;
+}
+
+template <typename T>
+VecX<T> VecX<T>::operator-(const VecX& o) const {
+    VecX out;
+    out.resize(size_);
+    const T* a = data();
+    const T* b = o.data();
+    T* dst = out.data();
+    for (int i = 0; i < size_; ++i) dst[i] = a[i] - b[i];
+    return out;
+}
+
+template <typename T>
+VecX<T>& VecX<T>::operator*=(T s) {
+    T* dst = data();
+    for (int i = 0; i < size_; ++i) dst[i] *= s;
+    return *this;
+}
+
+template <typename T>
+VecX<T>& VecX<T>::operator+=(const VecX& o) {
+    T* dst = data();
+    const T* src = o.data();
+    const int n = detail::min_int(size_, o.size_);
+    for (int i = 0; i < n; ++i) dst[i] += src[i];
+    return *this;
+}
+
+template <typename T>
+VecX<T>& VecX<T>::operator-=(const VecX& o) {
+    T* dst = data();
+    const T* src = o.data();
+    const int n = detail::min_int(size_, o.size_);
+    for (int i = 0; i < n; ++i) dst[i] -= src[i];
+    return *this;
+}
+
+template <typename T>
+Mat3<T> Mat3<T>::inverse() const {
+    const T a = m[0][0], b = m[0][1], c = m[0][2];
+    const T d = m[1][0], e = m[1][1], f = m[1][2];
+    const T g = m[2][0], h = m[2][1], i = m[2][2];
+
+    const T c00 = e * i - f * h;
+    const T c01 = -(d * i - f * g);
+    const T c02 = d * h - e * g;
+    const T c10 = -(b * i - c * h);
+    const T c11 = a * i - c * g;
+    const T c12 = -(a * h - b * g);
+    const T c20 = b * f - c * e;
+    const T c21 = -(a * f - c * d);
+    const T c22 = a * e - b * d;
+
+    const T det = a * c00 + b * c01 + c * c02;
+    if (det == T(0)) return Zero();
+    const T inv_det = T(1) / det;
+
+    Mat3 out;
+    out.m[0][0] = c00 * inv_det;
+    out.m[0][1] = c10 * inv_det;
+    out.m[0][2] = c20 * inv_det;
+    out.m[1][0] = c01 * inv_det;
+    out.m[1][1] = c11 * inv_det;
+    out.m[1][2] = c21 * inv_det;
+    out.m[2][0] = c02 * inv_det;
+    out.m[2][1] = c12 * inv_det;
+    out.m[2][2] = c22 * inv_det;
+    return out;
+}
+
+template <typename T>
+Mat3<T> Mat3<T>::operator*(const Mat3& o) const {
+    Mat3 out;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            out.m[r][c] = m[r][0] * o.m[0][c] + m[r][1] * o.m[1][c] + m[r][2] * o.m[2][c];
+        }
+    }
+    return out;
+}
+
+template <typename T>
+MatColProxy<T>& MatColProxy<T>::operator=(const VecX<T>& v) {
+    const int n = detail::min_int(mat_->rows_, v.size());
+    const T* src = v.data();
+    for (int r = 0; r < n; ++r) (*mat_)(r, col_) = src[r];
+    return *this;
+}
+
+template <typename T>
+MatRowProxy<T>& MatRowProxy<T>::operator=(const RowVecProxy<T>& v) {
+    const int n = detail::min_int(mat_->cols_, v.size());
+    for (int c = 0; c < n; ++c) (*mat_)(row_, c) = v(c);
+    return *this;
+}
+
+template <typename T>
+MatRowProxy<T>& MatRowProxy<T>::operator=(const VecX<T>& v) {
+    const int n = detail::min_int(mat_->cols_, v.size());
+    const T* src = v.data();
+    for (int c = 0; c < n; ++c) (*mat_)(row_, c) = src[c];
+    return *this;
+}
+
+template <typename T>
+MatX<T>::MatX(const MatX& o) {
+    *this = o;
+}
+
+template <typename T>
+MatX<T>::MatX(MatX&& o) noexcept : rows_(o.rows_), cols_(o.cols_), heap_cap_(o.heap_cap_), heap_(o.heap_) {
+    const int total = rows_ * cols_;
+    if (total <= kSboCap) {
+        for (int i = 0; i < total; ++i) sbo_[i] = o.sbo_[i];
+    }
+    o.rows_ = 0;
+    o.cols_ = 0;
+    o.heap_cap_ = 0;
+    o.heap_ = nullptr;
+}
+
+template <typename T>
+MatX<T>& MatX<T>::operator=(const MatX& o) {
+    if (this == &o) return *this;
+    resize(o.rows_, o.cols_);
+    const int total = rows_ * cols_;
+    const T* src = o.data();
+    T* dst = data();
+    for (int i = 0; i < total; ++i) dst[i] = src[i];
+    return *this;
+}
+
+template <typename T>
+MatX<T>& MatX<T>::operator=(MatX&& o) noexcept {
+    if (this == &o) return *this;
+    delete[] heap_;
+    rows_ = o.rows_;
+    cols_ = o.cols_;
+    heap_cap_ = o.heap_cap_;
+    heap_ = o.heap_;
+    const int total = rows_ * cols_;
+    if (total <= kSboCap) {
+        for (int i = 0; i < total; ++i) sbo_[i] = o.sbo_[i];
+    }
+    o.rows_ = 0;
+    o.cols_ = 0;
+    o.heap_cap_ = 0;
+    o.heap_ = nullptr;
+    return *this;
+}
+
+template <typename T>
+MatX<T>::MatX(int r, int c) {
+    setZero(r, c);
+}
+
+template <typename T>
+void MatX<T>::resize(int r, int c) {
+    rows_ = r;
+    cols_ = c;
+    const int total = r * c;
+    if (total > kSboCap && total > heap_cap_) {
+        delete[] heap_;
+        heap_ = new T[static_cast<std::size_t>(total)]();
+        heap_cap_ = total;
+    }
+}
+
+template <typename T>
+void MatX<T>::setZero() {
+    detail::fill_val(data(), rows_ * cols_, T(0));
+}
+
+template <typename T>
+void MatX<T>::setZero(int r, int c) {
+    resize(r, c);
+    setZero();
+}
+
+#endif
+
+#if defined(S10_MATH_EXTERN_TEMPLATE) && !defined(S10_MATH_IMPLEMENTATION)
+extern template struct Vec4<float>;
+extern template struct Vec4<double>;
+extern template struct VecSegment<float>;
+extern template struct VecSegment<double>;
+extern template struct ConstVecSegment<float>;
+extern template struct ConstVecSegment<double>;
+extern template struct VecX<float>;
+extern template struct VecX<double>;
+extern template struct Mat3<float>;
+extern template struct Mat3<double>;
+extern template struct MatColProxy<float>;
+extern template struct MatColProxy<double>;
+extern template struct MatRowProxy<float>;
+extern template struct MatRowProxy<double>;
+extern template struct MatX<float>;
+extern template struct MatX<double>;
+#endif
 
 using Vec3f = Vec3<float>;
 using Vec3d = Vec3<double>;

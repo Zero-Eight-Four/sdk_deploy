@@ -12,9 +12,9 @@
 #pragma once
 
 #include "state_base.h"
+#include "posix_compat.hpp"
 #include <sys/epoll.h>
 #include <sys/timerfd.h>
-#include <thread>
 
 class SafeController;
 
@@ -62,6 +62,6 @@ public:
     std::shared_ptr<StateBase> current_controller_;
     StateName current_state_name_, next_state_name_;
 
-    std::thread run_thread_;
+    s10_posix::Thread run_thread_;
 };
 

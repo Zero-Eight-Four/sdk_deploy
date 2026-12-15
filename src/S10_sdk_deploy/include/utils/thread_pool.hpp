@@ -9,12 +9,10 @@
  *
  */
 #pragma once
+#include "posix_compat.hpp"
 #include <atomic>
-#include <condition_variable>
 #include <cstddef>
 #include <memory>
-#include <mutex>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -26,10 +24,10 @@ public:
                 while (true) {
                     std::unique_ptr<TaskBase> task;
                     {
-                        std::unique_lock<std::mutex> lock(this->queueMutex);
-                        this->condition.wait(lock, [this] {
-                            return this->stop || this->head_ < this->tasks.size();
-                        });
+                        s10_posix::LockGuard lock(this->queueMutex);
+                        while (!(this->stop || this->head_ < this->tasks.size())) {
+                            this->condition.wait(this->queueMutex);
+                        }
                         if (this->stop && this->head_ >= this->tasks.size()) return;
                         task = std::move(this->tasks[this->head_++]);
                         if (this->head_ == this->tasks.size()) {
@@ -50,18 +48,18 @@ public:
 
     ~ThreadPool() {
         {
-            std::unique_lock<std::mutex> lock(queueMutex);
+            s10_posix::LockGuard lock(queueMutex);
             stop = true;
         }
         condition.notify_all();
-        for (std::thread& worker : workers) worker.join();
+        for (s10_posix::Thread& worker : workers) worker.join();
     }
 
     template <typename F>
     void enqueue(F&& fn) {
         auto task = std::make_unique<TaskImpl<typename std::decay<F>::type>>(std::forward<F>(fn));
         {
-            std::unique_lock<std::mutex> lock(queueMutex);
+            s10_posix::LockGuard lock(queueMutex);
             tasks.emplace_back(std::move(task));
         }
         condition.notify_one();
@@ -81,11 +79,11 @@ private:
         F fn_;
     };
 
-    std::vector<std::thread> workers;
+    std::vector<s10_posix::Thread> workers;
     std::vector<std::unique_ptr<TaskBase>> tasks;
     size_t head_ = 0;
 
-    std::mutex queueMutex;
-    std::condition_variable condition;
+    s10_posix::Mutex queueMutex;
+    s10_posix::CondVar condition;
     std::atomic<bool> stop;
 };

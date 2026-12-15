@@ -14,6 +14,7 @@
 #include "robot_interface.h"
 #include "user_command_interface.h"
 #include "basic_function.hpp"
+#include "posix_compat.hpp"
 
 #include <atomic>
 #include <climits>
@@ -21,7 +22,6 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <thread>
 
 class S10PolicyRunner;
 
@@ -50,8 +50,8 @@ private:
     std::shared_ptr<PolicyRunnerBase> policy_ptr_;
     std::shared_ptr<S10PolicyRunner> s10_policy_;
 
-    std::thread run_policy_thread_;
-    bool start_flag_ = true;
+    s10_posix::Thread run_policy_thread_;
+    std::atomic<bool> start_flag_{true};
 
     float policy_cost_time_ = 1;
 

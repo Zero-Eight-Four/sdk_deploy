@@ -13,8 +13,8 @@
 
 #include <atomic>
 #include <memory>
-#include <thread>
 #include <vector>
+#include "posix_compat.hpp"
 
 #define UDP_PORT 30004
 #define IP "0.0.0.0"
@@ -47,7 +47,7 @@ private:
 private:
     int mFd = -1;
     std::atomic<bool> mIsRunning_{false};
-    std::thread mServerThread_;
+    s10_posix::Thread mServerThread_;
 
     std::unique_ptr<ThreadPool> mThreadPool_;
     std::unique_ptr<MultiPktFrame> mPktFrame_;

@@ -11,23 +11,23 @@
 #include <rcutils/allocator.h>
 #include <rmw/qos_profiles.h>
 
+#include "posix_compat.hpp"
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
 #include <stdexcept>
 #include <vector>
 
 namespace {
 
-std::mutex g_ctx_mutex;
+s10_posix::Mutex g_ctx_mutex;
 rcl_context_t g_context;
 bool g_context_initialized = false;
 std::atomic<bool> g_shutdown_requested{false};
 std::atomic<int> g_live_nodes{0};
 
-std::mutex g_nodes_mutex;
+s10_posix::Mutex g_nodes_mutex;
 std::vector<rclcpp::Node::Impl*> g_nodes;
 
 void signal_handler(int /*signum*/) {
@@ -35,7 +35,7 @@ void signal_handler(int /*signum*/) {
 }
 
 void atexit_fini_context() {
-    std::lock_guard<std::mutex> lock(g_ctx_mutex);
+    s10_posix::LockGuard lock(g_ctx_mutex);
     if (g_context_initialized && g_live_nodes.load(std::memory_order_acquire) == 0) {
         if (rcl_context_is_valid(&g_context)) {
             rcl_ret_t ret = rcl_shutdown(&g_context);
@@ -143,12 +143,12 @@ namespace rclcpp {
 
 struct Node::Impl {
     std::shared_ptr<s10_rcl::NodeCore> core;
-    std::mutex subs_mutex;
+    s10_posix::Mutex subs_mutex;
     std::vector<std::weak_ptr<s10_rcl::SubImpl>> subs;
 };
 
 void init(int argc, char const* const* argv) {
-    std::lock_guard<std::mutex> lock(g_ctx_mutex);
+    s10_posix::LockGuard lock(g_ctx_mutex);
     ensure_atexit_registered();
     g_shutdown_requested.store(false, std::memory_order_release);
     if (g_context_initialized && rcl_context_is_valid(&g_context)) {
@@ -190,14 +190,14 @@ bool ok() {
     if (g_shutdown_requested.load(std::memory_order_acquire)) {
         return false;
     }
-    std::lock_guard<std::mutex> lock(g_ctx_mutex);
+    s10_posix::LockGuard lock(g_ctx_mutex);
     return g_context_initialized && rcl_context_is_valid(&g_context);
 }
 
 void shutdown() {
     g_shutdown_requested.store(true, std::memory_order_release);
     {
-        std::lock_guard<std::mutex> nlock(g_nodes_mutex);
+        s10_posix::LockGuard nlock(g_nodes_mutex);
         for (Node::Impl* n : g_nodes) {
             if (n && n->core && n->core->gc_valid) {
                 rcl_ret_t ret = rcl_trigger_guard_condition(&n->core->shutdown_gc);
@@ -205,7 +205,7 @@ void shutdown() {
             }
         }
     }
-    std::lock_guard<std::mutex> lock(g_ctx_mutex);
+    s10_posix::LockGuard lock(g_ctx_mutex);
     if (g_context_initialized && rcl_context_is_valid(&g_context)) {
         rcl_ret_t ret = rcl_shutdown(&g_context);
         if (ret != RCL_RET_OK) {
@@ -221,7 +221,7 @@ Node::Node(const std::string& node_name, const std::string& ns) : impl_(std::mak
     rcl_node_options_t node_ops = rcl_node_get_default_options();
     rcl_ret_t ret = RCL_RET_ERROR;
     {
-        std::lock_guard<std::mutex> lock(g_ctx_mutex);
+        s10_posix::LockGuard lock(g_ctx_mutex);
         if (!g_context_initialized || !rcl_context_is_valid(&g_context)) {
             throw std::runtime_error("rclcpp::Node created before rclcpp::init()");
         }
@@ -243,13 +243,13 @@ Node::Node(const std::string& node_name, const std::string& ns) : impl_(std::mak
         throw std::runtime_error("rcl_node_init failed: " + msg);
     }
 
-    std::lock_guard<std::mutex> nlock(g_nodes_mutex);
+    s10_posix::LockGuard nlock(g_nodes_mutex);
     g_nodes.push_back(impl_.get());
 }
 
 Node::~Node() {
     {
-        std::lock_guard<std::mutex> nlock(g_nodes_mutex);
+        s10_posix::LockGuard nlock(g_nodes_mutex);
         for (size_t i = 0; i < g_nodes.size(); ++i) {
             if (g_nodes[i] == impl_.get()) {
                 g_nodes.erase(g_nodes.begin() + static_cast<std::ptrdiff_t>(i));
@@ -268,7 +268,7 @@ void wait_and_dispatch(const std::shared_ptr<Node>& node, int64_t timeout_ns) {
 
     std::vector<std::shared_ptr<s10_rcl::SubImpl>> active_subs;
     {
-        std::lock_guard<std::mutex> lock(nimpl->subs_mutex);
+        s10_posix::LockGuard lock(nimpl->subs_mutex);
         for (auto it = nimpl->subs.begin(); it != nimpl->subs.end();) {
             if (auto sp = it->lock()) {
                 if (sp->valid && sp->active.load(std::memory_order_acquire)) {
@@ -288,7 +288,7 @@ void wait_and_dispatch(const std::shared_ptr<Node>& node, int64_t timeout_ns) {
     rcl_wait_set_t wait_set = rcl_get_zero_initialized_wait_set();
     const size_t num_gc = nimpl->core->gc_valid ? 1 : 0;
     {
-        std::lock_guard<std::mutex> lock(g_ctx_mutex);
+        s10_posix::LockGuard lock(g_ctx_mutex);
         if (!g_context_initialized || !rcl_context_is_valid(&g_context)) return;
         rcl_ret_t ret = rcl_wait_set_init(
             &wait_set,
@@ -445,7 +445,7 @@ SubHandle create_subscription(
     impl->valid = true;
 
     {
-        std::lock_guard<std::mutex> lock(node->impl()->subs_mutex);
+        s10_posix::LockGuard lock(node->impl()->subs_mutex);
         node->impl()->subs.push_back(impl);
     }
 

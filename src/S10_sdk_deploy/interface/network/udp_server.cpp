@@ -22,7 +22,7 @@ UdpServer::UdpServer(GamepadInterface* gp) : mGamepadInterface_(gp) {
     }
 
     mIsRunning_ = true;
-    mServerThread_ = std::thread(&UdpServer::RecvLoop, this);
+    mServerThread_ = s10_posix::Thread([this]() { RecvLoop(); });
     std::printf("UDP Server started, listening on port: %d\n", UDP_PORT);
     std::fflush(stdout);
 }

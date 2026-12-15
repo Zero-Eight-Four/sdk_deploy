@@ -264,7 +264,9 @@ SafeController::SafeController(RobotType robot_type, const std::string &path) : 
     error_driver_map_.clear();
 }
 
-SafeController::~SafeController() = default;
+SafeController::~SafeController() {
+    Stop();
+}
 
 void SafeController::SetRobotDataSource(std::shared_ptr<interface::RobotInterface> ri) {
     ri_ptr_ = ri;
@@ -277,8 +279,8 @@ void SafeController::SetUserCommandDataSource(std::shared_ptr<interface::UserCom
 }
 
 void SafeController::Start() {
-    start_thread_flag_ = true;
-    judge_thread_ = std::thread(&SafeController::Run, this);
+    start_thread_flag_.store(true, std::memory_order_release);
+    judge_thread_ = s10_posix::Thread([this]() { Run(); });
 }
 
 void SafeController::Run() {
@@ -311,7 +313,7 @@ void SafeController::Run() {
     ev.data.fd = tfd;
     ev.events = EPOLLIN;    //监听定时器读事件，当定时器超时时，定时器描述符可读。
     epoll_ctl(efd, EPOLL_CTL_ADD, tfd, &ev); //添加到epoll监听队列中
-    while (start_thread_flag_) {
+    while (start_thread_flag_.load(std::memory_order_acquire)) {
         fds = epoll_wait(efd, evptr, 1, -1);    //阻塞监听，直到有事件发生
         (void)fds;
         if (evptr[0].events & EPOLLIN) {
@@ -356,7 +358,7 @@ void SafeController::Run() {
 }
 
 void SafeController::Stop() {
-    start_thread_flag_ = false;
+    start_thread_flag_.store(false, std::memory_order_release);
     if (judge_thread_.joinable()) {
         judge_thread_.join();
     }

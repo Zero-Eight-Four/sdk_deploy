@@ -1,8 +1,8 @@
 #include "gamepad_interface.hpp"
 #include "heartbeat.hpp"
 #include "mini_json.hpp"
+#include "posix_compat.hpp"
 
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -18,16 +18,16 @@ struct GamepadInterface::Impl {
 namespace {
 
 std::string getCurrentDateTime() {
-    auto now = std::chrono::system_clock::now();
-    std::time_t currentTime = std::chrono::system_clock::to_time_t(now);
+    std::time_t currentTime = 0;
+    int ms = 0;
+    s10_posix::realtime_sec_ms(currentTime, ms);
     std::tm tm_buf{};
     localtime_r(&currentTime, &tm_buf);
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
     if (ms < 0) ms += 1000;
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d.%03lld",
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d.%03d",
                   tm_buf.tm_year + 1900, tm_buf.tm_mon + 1, tm_buf.tm_mday,
-                  tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec, static_cast<long long>(ms));
+                  tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec, ms);
     return std::string(buf);
 }
 
@@ -168,8 +168,8 @@ bool GamepadInterface::ParseHeader(const char* buffer, int len, int& data_id, ch
 
 bool GamepadInterface::ParseData(const DataInfo& dataInfo, std::string& response) {
     int type = 0, command = 0;
-    impl_->mHeartbeat->isConntected_ = true;
-    impl_->mHeartbeat->lastHeartbeatTime_ = std::chrono::steady_clock::now();
+    impl_->mHeartbeat->isConntected_.store(true, std::memory_order_relaxed);
+    impl_->mHeartbeat->lastHeartbeatTimeNs_.store(s10_posix::monotonic_ns(), std::memory_order_release);
 
     json document;
     json items;
@@ -220,8 +220,7 @@ bool GamepadInterface::ParseData(const DataInfo& dataInfo, std::string& response
 
         static std::string LastPerIp = "";
         static int64_t LastPerTime = 0;
-        auto now = std::chrono::steady_clock::now();
-        auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+        const int64_t timestamp = s10_posix::monotonic_sec();
 
         if (LastPerIp == "" || LastPerIp == cmd_info.ip) {
             LastPerIp = cmd_info.ip;

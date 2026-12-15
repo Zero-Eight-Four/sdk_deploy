@@ -10,13 +10,13 @@
  */
 #pragma once
 
+#include <atomic>
 #include <memory>
-#include <mutex>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include "common_types.h"
+#include "posix_compat.hpp"
 
 class MultiPktFrame {
 public:
@@ -41,7 +41,8 @@ private:
     bool checkFrameComplete(int frame_id);
     void clearBuffer();
 
-    std::unique_ptr<std::thread> mClearBufferThread_;
+    s10_posix::Thread mClearBufferThread_;
+    std::atomic<bool> mRunning_{false};
     std::vector<FrameBuffer> mRecvBufferMap_;
-    std::mutex mBufferMutex_;
+    s10_posix::Mutex mBufferMutex_;
 };

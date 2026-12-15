@@ -1,14 +1,17 @@
 #include "multi_pkt_frame.hpp"
 
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 
 MultiPktFrame::MultiPktFrame() {
-    mClearBufferThread_ = std::make_unique<std::thread>(&MultiPktFrame::clearBuffer, this);
+    mRunning_.store(true, std::memory_order_release);
+    mClearBufferThread_ = s10_posix::Thread([this]() { clearBuffer(); });
 }
 
 MultiPktFrame::~MultiPktFrame() {
+    mRunning_.store(false, std::memory_order_release);
+    mClearBufferThread_.join();
+    s10_posix::LockGuard lock(mBufferMutex_);
     mRecvBufferMap_.clear();
 }
 
@@ -18,10 +21,9 @@ bool MultiPktFrame::dealMultiPacket(types::frameInfo_t& frameInfo, std::shared_p
     size_t packet_data_len = frameInfo.packetLen - types::kHeaderSize;
     (void)packet_data_len;
 
-    auto now = std::chrono::system_clock::now();
-    auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+    const int64_t timestamp = s10_posix::monotonic_sec();
 
-    std::lock_guard<std::mutex> lock(mBufferMutex_);
+    s10_posix::LockGuard lock(mBufferMutex_);
     FrameBuffer* fb = findBuffer(recvFrameId);
     if (!fb) {
         mRecvBufferMap_.emplace_back();
@@ -63,7 +65,7 @@ bool MultiPktFrame::dealMultiPacket(types::frameInfo_t& frameInfo, std::shared_p
 }
 
 std::shared_ptr<char> MultiPktFrame::assembleAndProcessFrame(int frame_id) {
-    std::lock_guard<std::mutex> lock(mBufferMutex_);
+    s10_posix::LockGuard lock(mBufferMutex_);
     FrameBuffer* fb = findBuffer(frame_id);
     if (!fb) {
         return nullptr;
@@ -98,7 +100,7 @@ std::shared_ptr<char> MultiPktFrame::assembleAndProcessFrame(int frame_id) {
 }
 
 void MultiPktFrame::clearFrameBuffer(int frame_id) {
-    std::lock_guard<std::mutex> lock(mBufferMutex_);
+    s10_posix::LockGuard lock(mBufferMutex_);
     for (auto it = mRecvBufferMap_.begin(); it != mRecvBufferMap_.end(); ++it) {
         if (it->frame_Id == frame_id) {
             mRecvBufferMap_.erase(it);
@@ -142,14 +144,16 @@ bool MultiPktFrame::checkFrameComplete(int frame_id) {
 }
 
 void MultiPktFrame::clearBuffer() {
-    while (true) {
-        std::this_thread::sleep_for(std::chrono::seconds(1));
-        auto now = std::chrono::system_clock::now();
-        auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+    while (mRunning_.load(std::memory_order_acquire)) {
+        for (int step = 0; step < 10 && mRunning_.load(std::memory_order_acquire); ++step) {
+            s10_posix::sleep_ms(100);
+        }
+        if (!mRunning_.load(std::memory_order_acquire)) break;
+        const int64_t timestamp = s10_posix::monotonic_sec();
 
-        std::lock_guard<std::mutex> lock(mBufferMutex_);
+        s10_posix::LockGuard lock(mBufferMutex_);
         for (auto it = mRecvBufferMap_.begin(); it != mRecvBufferMap_.end();) {
-            if (timestamp - it->lastTime > 3) {
+            if (timestamp > static_cast<int64_t>(it->lastTime) && (timestamp - static_cast<int64_t>(it->lastTime)) > 3) {
                 std::printf("[MultiPkt] Frame %d timeout, auto-cleared\n", it->frame_Id);
                 std::fflush(stdout);
                 it = mRecvBufferMap_.erase(it);

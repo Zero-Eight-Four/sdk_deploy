@@ -31,7 +31,8 @@
 
 #include "robot_interface.h"
 #include "user_command_interface.h"
-#include <thread>
+#include "posix_compat.hpp"
+#include <atomic>
 #include <utility>
 
 
@@ -58,7 +59,7 @@ private:
     RobotType robot_type_;
     std::shared_ptr<interface::RobotInterface> ri_ptr_;
     std::shared_ptr<interface::UserCommandInterface> uc_ptr_;
-    std::thread judge_thread_;
+    s10_posix::Thread judge_thread_;
     int run_cnt_ = 0;
 
     double last_imu_ts_, imu_check_time_;
@@ -76,7 +77,7 @@ private:
     bool cmd_check_flag_ = true;
 
     types::UserCommand *usr_cmd_;
-    bool start_thread_flag_ = false;
+    std::atomic<bool> start_thread_flag_{false};
 
     double driver_error_ts_;
     double joint_data_error_ts_;

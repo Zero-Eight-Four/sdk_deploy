@@ -1,8 +1,6 @@
 #include "quadruped_wheel/rl_control_state.hpp"
 #include "s10_policy_runner.hpp"
 
-#include <chrono>
-
 namespace qw {
 
 RLControlState::RLControlState(const RobotName &robot_name, const std::string &state_name,
@@ -20,7 +18,12 @@ RLControlState::RLControlState(const RobotName &robot_name, const std::string &s
     policy_ptr_->DisplayPolicyInfo();
 }
 
-RLControlState::~RLControlState() {}
+RLControlState::~RLControlState() {
+    start_flag_.store(false, std::memory_order_release);
+    if (run_policy_thread_.joinable()) {
+        run_policy_thread_.join();
+    }
+}
 
 void RLControlState::UpdateRobotObservation() {
     int write_idx = rbs_write_index_.load(std::memory_order_relaxed);
@@ -44,7 +47,7 @@ void RLControlState::UpdateRobotObservation() {
 
 void RLControlState::PolicyRunner() {
     int run_cnt_record = -1;
-    while (start_flag_) {
+    while (start_flag_.load(std::memory_order_acquire)) {
         if (state_run_cnt_ % policy_ptr_->decimation_ == 0 && state_run_cnt_ != run_cnt_record) {
             timespec start_timestamp, end_timestamp;
             clock_gettime(CLOCK_MONOTONIC, &start_timestamp);
@@ -58,21 +61,23 @@ void RLControlState::PolicyRunner() {
             policy_cost_time_ = (end_timestamp.tv_sec - start_timestamp.tv_sec) * 1e3
                                 + (end_timestamp.tv_nsec - start_timestamp.tv_nsec) / 1e6;
         }
-        std::this_thread::sleep_for(std::chrono::microseconds(100));
+        s10_posix::sleep_us(100);
     }
 }
 
 void RLControlState::OnEnter() {
     state_run_cnt_ = -1;
-    start_flag_ = true;
-    run_policy_thread_ = std::thread(&RLControlState::PolicyRunner, this);
+    start_flag_.store(true, std::memory_order_release);
+    run_policy_thread_ = s10_posix::Thread([this]() { PolicyRunner(); });
     policy_ptr_->OnEnter();
     StateBase::msfb_.UpdateCurrentState(RobotMotionState::RLControlMode);
 }
 
 void RLControlState::OnExit() {
-    start_flag_ = false;
-    run_policy_thread_.join();
+    start_flag_.store(false, std::memory_order_release);
+    if (run_policy_thread_.joinable()) {
+        run_policy_thread_.join();
+    }
     state_run_cnt_ = -1;
 }
 
