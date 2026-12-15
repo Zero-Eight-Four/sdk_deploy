@@ -1,7 +1,7 @@
 # Probe the active GCC driver, never a host linker from a cross build.
 function(s10_prefer_fast_linker)
   if(NOT DEFINED S10_FAST_LINKER)
-    option(S10_FAST_LINKER "Prefer native ld.lld or ld.gold when available" ON)
+    option(S10_FAST_LINKER "Prefer native ld.lld (or ld.gold on non-ARM64) when available" OFF)
   endif()
   if(NOT S10_FAST_LINKER)
     return()
@@ -44,7 +44,12 @@ function(s10_prefer_fast_linker)
     set(_native TRUE)
   endif()
 
-  foreach(_name lld gold)
+  if(_triple MATCHES "^aarch64-")
+    set(_candidates lld)
+  else()
+    set(_candidates lld gold)
+  endif()
+  foreach(_name IN LISTS _candidates)
     execute_process(COMMAND "${CMAKE_CXX_COMPILER}" "-print-prog-name=ld.${_name}"
       RESULT_VARIABLE _status OUTPUT_VARIABLE _ld OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
     if(NOT _status EQUAL 0)
