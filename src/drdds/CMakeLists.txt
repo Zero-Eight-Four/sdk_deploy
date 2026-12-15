@@ -37,6 +37,10 @@ if(POLICY CMP0148)
   cmake_policy(SET CMP0148 OLD)
 endif()
 
+if(COMMAND s10_keep_system_header_paths)
+  s10_keep_system_header_paths(C CXX)
+endif()
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/fast_ament_configure.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/fast_rosidl_helpers.cmake")
 drdds_find_python_once()

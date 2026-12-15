@@ -21,3 +21,19 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Unix Ma
     set(CMAKE_CXX_COMPILER_ID_FLAGS_ALWAYS -c)
   endif()
 endif()
+
+# Avoid resolving every system include to its canonical path in GCC. Leave
+# explicit toolchain and configuration-specific choices alone.
+function(s10_keep_system_header_paths)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_CONFIGURATION_TYPES)
+    return()
+  endif()
+  string(TOUPPER "${CMAKE_BUILD_TYPE}" _config)
+  foreach(_lang IN LISTS ARGN)
+    if(CMAKE_${_lang}_COMPILER_ID STREQUAL "GNU" AND
+       CMAKE_${_lang}_COMPILER_VERSION VERSION_GREATER_EQUAL "9" AND
+       NOT "${CMAKE_${_lang}_FLAGS} ${CMAKE_${_lang}_FLAGS_${_config}}" MATCHES "-f(no-)?canonical-system-headers")
+      add_compile_options("$<$<COMPILE_LANGUAGE:${_lang}>:-fno-canonical-system-headers>")
+    endif()
+  endforeach()
+endfunction()

@@ -26,6 +26,9 @@ endif()
 # 警告忽略和编译选项
 add_definitions(-w)
 add_compile_options(-fPIC -pipe)
+if(COMMAND s10_keep_system_header_paths)
+  s10_keep_system_header_paths(CXX)
+endif()
 
 # 预先注入 Python3::Interpreter 导入目标，避免 ament_cmake_core 重复执行 FindPython3.cmake
 find_program(Python3_EXECUTABLE NAMES python3)

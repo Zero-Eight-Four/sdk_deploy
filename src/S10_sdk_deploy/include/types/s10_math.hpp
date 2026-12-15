@@ -825,15 +825,42 @@ void MatX<T>::setZero(int r, int c) {
     setZero();
 }
 
-#if defined(S10_MATH_EXTERN_TEMPLATE) && !defined(S10_MATH_IMPLEMENTATION)
-extern template struct Vec4<float>;
-extern template struct VecSegment<float>;
-extern template struct ConstVecSegment<float>;
-extern template struct VecX<float>;
-extern template struct Mat3<float>;
-extern template struct MatColProxy<float>;
-extern template struct MatRowProxy<float>;
-extern template struct MatX<float>;
+// Instantiate only the out-of-line float operations used by rl_deploy.
+// Both declarations and definitions use this list. All other members remain
+// visible for implicit instantiation, including in header-only builds.
+#if defined(S10_MATH_EXTERN_TEMPLATE) || defined(S10_MATH_IMPLEMENTATION)
+#if defined(S10_MATH_IMPLEMENTATION)
+#define S10_MATH_INSTANTIATE template
+#else
+#define S10_MATH_INSTANTIATE extern template
+#endif
+S10_MATH_INSTANTIATE VecX<float> Vec4<float>::replicate(int, int) const;
+S10_MATH_INSTANTIATE void VecSegment<float>::setZero();
+S10_MATH_INSTANTIATE VecSegment<float>& VecSegment<float>::operator=(const VecSegment<float>&);
+
+S10_MATH_INSTANTIATE Mat3<float> Mat3<float>::inverse() const;
+S10_MATH_INSTANTIATE MatColProxy<float>& MatColProxy<float>::operator=(const VecX<float>&);
+S10_MATH_INSTANTIATE MatRowProxy<float>& MatRowProxy<float>::operator=(const RowVecProxy<float>&);
+S10_MATH_INSTANTIATE MatX<float>::MatX(int, int);
+S10_MATH_INSTANTIATE MatX<float>::MatX(const MatX<float>&);
+S10_MATH_INSTANTIATE MatX<float>& MatX<float>::operator=(const MatX<float>&);
+S10_MATH_INSTANTIATE MatX<float>& MatX<float>::operator=(MatX<float>&&) noexcept;
+
+S10_MATH_INSTANTIATE VecX<float>::VecX(int);
+S10_MATH_INSTANTIATE VecX<float>::VecX(const VecX<float>&);
+S10_MATH_INSTANTIATE VecX<float>::VecX(const VecSegment<float>&);
+S10_MATH_INSTANTIATE VecX<float>& VecX<float>::operator=(const VecX<float>&);
+S10_MATH_INSTANTIATE VecX<float>& VecX<float>::operator=(VecX<float>&&) noexcept;
+S10_MATH_INSTANTIATE VecX<float> VecX<float>::Ones(int);
+S10_MATH_INSTANTIATE VecX<float> VecX<float>::Zero(int);
+S10_MATH_INSTANTIATE float VecX<float>::maxCoeff(std::ptrdiff_t*) const;
+S10_MATH_INSTANTIATE float VecX<float>::minCoeff(std::ptrdiff_t*) const;
+S10_MATH_INSTANTIATE VecX<float> VecX<float>::operator*(float) const;
+S10_MATH_INSTANTIATE VecX<float>& VecX<float>::operator*=(float);
+S10_MATH_INSTANTIATE VecX<float>& VecX<float>::operator+=(const VecX<float>&);
+S10_MATH_INSTANTIATE VecX<float>& VecX<float>::operator-=(const VecX<float>&);
+S10_MATH_INSTANTIATE void VecX<float>::setZero(int);
+#undef S10_MATH_INSTANTIATE
 #endif
 
 using Vec3f = Vec3<float>;
