@@ -5,7 +5,6 @@
 #endif
 #include <cstddef>
 #include <cstring>
-#include <iosfwd>
 #include <type_traits>
 
 namespace s10_math {

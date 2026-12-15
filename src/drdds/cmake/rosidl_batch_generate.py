@@ -78,6 +78,9 @@ def _collect_idl_paths(jobs: list[dict]) -> tuple[list[tuple[str, str]], set[str
         input_files.add(af)
         with open(af, "r", encoding="utf-8") as fh:
             data = json.load(fh)
+        if job["name"] in ("rosidl_generator_c", "rosidl_typesupport_introspection_cpp"):
+            job["output_dir"] = data["output_dir"]
+            job["idl_tuples"] = data["idl_tuples"]
         if job["wave"] == 2:
             job["needs_wave1"] = bool(data.get("type_description_tuples")) or (
                 "--type-description-tuples" in job["cli_args"]
@@ -472,11 +475,17 @@ def _install_idl_cache_and_prewarm(
     orig_parse = rparser.parse_idl_file
     cache: dict[str, object] = {}
 
+    # Reuse these canonical paths in every child. The common case is an
+    # absolute input path. Relative locators depend on the child's cwd.
+    canonical: dict[str, str] = {}
     unique_entries: list[tuple[str, str, str]] = []
     seen_abs: set[str] = set()
     for base, rel in idl_entries:
         loc = rdef.IdlLocator(base, rel)
-        abs_p = os.path.realpath(str(loc.get_absolute_path()))
+        path = str(loc.get_absolute_path())
+        abs_p = os.path.realpath(path)
+        if os.path.isabs(path):
+            canonical[path] = abs_p
         if abs_p not in seen_abs and os.path.exists(abs_p):
             seen_abs.add(abs_p)
             unique_entries.append((base, rel, abs_p))
@@ -560,7 +569,8 @@ def _install_idl_cache_and_prewarm(
 
     def cached_parse_idl_file(locator, png_file=None):
         if png_file is None:
-            key = os.path.realpath(str(locator.get_absolute_path()))
+            path = str(locator.get_absolute_path())
+            key = canonical.get(path) or os.path.realpath(path)
             content = cache.get(key)
             if content is None:
                 try:
@@ -598,6 +608,17 @@ def _run_job_in_child(job: dict) -> int:
         except Exception:
             traceback.print_exc()
             code = 1
+        # Finalize each backend's own files while other generators are running.
+        # A failed post-process must also fail this job and prevent the stamp.
+        if code == 0:
+            try:
+                if job["name"] == "rosidl_generator_c":
+                    _make_description_c_unity_safe(job)
+                elif job.get("fwd_hdr"):
+                    _generate_introspection_cpp_fwd(job, job["fwd_hdr"])
+            except Exception:
+                traceback.print_exc()
+                code = 1
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(code)
@@ -666,10 +687,22 @@ def _run_jobs_dag(wave1: list[dict], wave2: list[dict], max_workers: int) -> Non
                 blocked.clear()
 
 
-def _generate_introspection_cpp_fwd(build_dir: str, out_path: str) -> None:
-    intro_dir = os.path.join(build_dir, "rosidl_typesupport_introspection_cpp")
-    if not os.path.isdir(intro_dir):
-        return
+def _detail_files(job: dict, suffix: str):
+    # Follow the backend's current input list, excluding stale outputs left
+    # behind by removed interfaces. Use the same IDL naming rule as ROSIDL.
+    try:
+        from rosidl_pycommon import convert_camel_case_to_lower_case_underscore as snake
+    except ImportError:  # Foxy and Humble
+        from rosidl_cmake import convert_camel_case_to_lower_case_underscore as snake
+
+    for item in job["idl_tuples"]:
+        rel = item.rsplit(":", 1)[1]
+        folder, filename = os.path.split(rel)
+        stem = snake(os.path.splitext(filename)[0])
+        yield os.path.join(job["output_dir"], folder, "detail", stem + suffix)
+
+
+def _generate_introspection_cpp_fwd(job: dict, out_path: str) -> None:
     struct_incs: set[str] = set()
     spec_types: set[str] = set()
     inc_re = re.compile(r'^#include\s+"(drdds/(?:msg|srv)/detail/[^"]+__struct\.hpp)"', re.M)
@@ -679,16 +712,11 @@ def _generate_introspection_cpp_fwd(build_dir: str, out_path: str) -> None:
         r"get_message_type_support_handle<([^>\n]+)>\(\s*\)"
     )
 
-    for root, _, files in os.walk(intro_dir):
-        for fn in files:
-            if not fn.endswith("__type_support.cpp"):
-                continue
-            fp = os.path.join(root, fn)
-            txt = open(fp, "r", encoding="utf-8").read()
-            for m in inc_re.finditer(txt):
-                struct_incs.add(m.group(1))
-            for m in spec_re.finditer(txt):
-                spec_types.add(m.group(1).strip())
+    for fp in _detail_files(job, "__type_support.cpp"):
+        with open(fp, encoding="utf-8") as fh:
+            txt = fh.read()
+        struct_incs.update(inc_re.findall(txt))
+        spec_types.update(tp.strip() for tp in spec_re.findall(txt))
 
     lines = [
         "#pragma once",
@@ -722,20 +750,15 @@ _C_TOKEN_RE = re.compile(
 )
 
 
-def _make_description_c_unity_safe(build_dir: str) -> None:
+def _make_description_c_unity_safe(job: dict) -> None:
     """Disambiguate file-scope static globals in *__description.c for safe Unity builds."""
-    c_gen_dir = os.path.join(build_dir, "rosidl_generator_c")
-    if not os.path.isdir(c_gen_dir):
+    # Foxy and Humble do not emit type descriptions.
+    if not job.get("needs_wave1"):
         return
-    desc_files: list[str] = []
-    for root, _, files in os.walk(c_gen_dir):
-        for fn in files:
-            if fn.endswith("__description.c"):
-                desc_files.append(os.path.join(root, fn))
-    desc_files.sort()
-
+    desc_files = sorted(_detail_files(job, "__description.c"))
     for idx, fp in enumerate(desc_files):
-        txt = open(fp, "r", encoding="utf-8").read()
+        with open(fp, encoding="utf-8") as fh:
+            txt = fh.read()
         if txt.startswith("/* drdds-unity-safe */"):
             continue
         static_names = set(_STATIC_DEF_RE.findall(txt))
@@ -949,7 +972,6 @@ def _direct_convert_to_idl(
         return None
 
     out_bytes = text.encode("iso-8859-1")
-    out_file.parent.mkdir(parents=True, exist_ok=True)
     try:
         if out_file.exists() and out_file.read_bytes() == out_bytes:
             return out_file
@@ -994,8 +1016,9 @@ def _run_adapt_wave0(
         bp = pathlib.Path(basepath)
         rp = pathlib.Path(rel)
         input_files.add(os.path.abspath(os.path.join(basepath, rel)))
-        (out_dir / rp.parent).mkdir(parents=True, exist_ok=True)
         pairs.append((bp, rp))
+    for parent in {rp.parent for _, rp in pairs}:
+        (out_dir / parent).mkdir(parents=True, exist_ok=True)
 
     idl_tuples: list[tuple[pathlib.Path, pathlib.Path]] = []
     fallback_pairs: list[tuple[pathlib.Path, pathlib.Path]] = []
@@ -1094,13 +1117,11 @@ def main() -> int:
 
     _install_idl_cache_and_prewarm(idl_entries, max_workers=eff_cpus)
 
-    _run_jobs_dag(wave1, wave2, max_workers)
-
-    build_dir = os.path.dirname(os.path.abspath(args.manifest))
-    _make_description_c_unity_safe(build_dir)
     if args.fwd_hdr:
-        _generate_introspection_cpp_fwd(build_dir, args.fwd_hdr)
-
+        for job in wave2:
+            if job["name"] == "rosidl_typesupport_introspection_cpp":
+                job["fwd_hdr"] = os.path.abspath(args.fwd_hdr)
+    _run_jobs_dag(wave1, wave2, max_workers)
     _sync_stamp(args.stamp, input_files)
     return 0
 

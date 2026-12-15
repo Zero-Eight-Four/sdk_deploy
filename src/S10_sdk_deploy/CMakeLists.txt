@@ -253,7 +253,7 @@ set(S10_RL_DEPLOY_SOURCES
   interface/robot/hardware/dds_interface.cpp
   interface/robot/hardware/s10_interface.cpp
   include/utils/rcl_runtime.cpp
-  # Standalone (SKIP_UNITY_BUILD_INCLUSION ON) 以保证显式实例化与高频调参单文件增量编译安全
+  # Keep explicit math instantiations and frequently edited policy gains standalone.
   include/types/s10_math.cpp
   state_machine/parameters/s10_control_parameters.cpp
   run_policy/s10_policy_gains.cpp
@@ -290,7 +290,8 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18.0")
     set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp include/utils/mini_json.cpp PROPERTIES UNITY_GROUP "g0")
     set_source_files_properties(interface/user_command/gamepad_interface.cpp interface/user_command/keyboard_interface.cpp interface/user_command/dds_command_interface.cpp include/utils/safe_controller.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g1")
     set_source_files_properties(interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp state_machine/quadruped_wheel/rl_control_state.cpp run_policy/s10_policy_runner.cpp PROPERTIES UNITY_GROUP "g2")
-    set_source_files_properties(interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/rcl_runtime.cpp PROPERTIES UNITY_GROUP "g3")
+    # The lightest group can absorb the parameter definitions without a late compile job.
+    set_source_files_properties(interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/rcl_runtime.cpp state_machine/parameters/s10_control_parameters.cpp PROPERTIES UNITY_GROUP "g3")
   endif()
 else()
   if(_s10_jobs GREATER_EQUAL 6)
@@ -309,7 +310,7 @@ set_source_files_properties(
   run_policy/s10_policy_gains.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
 )
-if(CMAKE_VERSION VERSION_LESS "3.18.0" OR NOT _s10_jobs GREATER_EQUAL 6)
+if(CMAKE_VERSION VERSION_LESS "3.18.0")
   set_source_files_properties(
     state_machine/parameters/s10_control_parameters.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
