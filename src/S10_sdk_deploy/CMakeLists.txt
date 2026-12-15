@@ -257,13 +257,15 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18.0")
     UNITY_BUILD_MODE GROUP
   )
   if(_s10_jobs GREATER_EQUAL 6)
-    set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp PROPERTIES UNITY_GROUP "g0")
-    set_source_files_properties(interface/user_command/gamepad_interface.cpp include/utils/mini_json.cpp PROPERTIES UNITY_GROUP "g1")
-    set_source_files_properties(include/utils/rcl_runtime.cpp interface/user_command/keyboard_interface.cpp PROPERTIES UNITY_GROUP "g2")
-    set_source_files_properties(interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp PROPERTIES UNITY_GROUP "g3")
+    # Ordered heaviest-first (g0..g7) so top heavy TUs claim RK3588 big cores at +0ms
+    set_source_files_properties(include/utils/safe_controller.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g0")
+    set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp PROPERTIES UNITY_GROUP "g1")
+    set_source_files_properties(interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp PROPERTIES UNITY_GROUP "g2")
+    set_source_files_properties(include/utils/rcl_runtime.cpp interface/user_command/keyboard_interface.cpp PROPERTIES UNITY_GROUP "g3")
     set_source_files_properties(run_policy/s10_policy_runner.cpp state_machine/quadruped_wheel/rl_control_state.cpp PROPERTIES UNITY_GROUP "g4")
     set_source_files_properties(interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp interface/user_command/dds_command_interface.cpp PROPERTIES UNITY_GROUP "g5")
-    set_source_files_properties(include/utils/safe_controller.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g6")
+    set_source_files_properties(state_machine/parameters/s10_control_parameters.cpp interface/user_command/gamepad_interface.cpp PROPERTIES UNITY_GROUP "g6")
+    set_source_files_properties(include/utils/mini_json.cpp PROPERTIES UNITY_GROUP "g7")
   else()
     set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp include/utils/mini_json.cpp PROPERTIES UNITY_GROUP "g0")
     set_source_files_properties(interface/user_command/gamepad_interface.cpp interface/user_command/keyboard_interface.cpp interface/user_command/dds_command_interface.cpp include/utils/safe_controller.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g1")
@@ -284,10 +286,15 @@ endif()
 
 set_source_files_properties(
   include/types/s10_math.cpp
-  state_machine/parameters/s10_control_parameters.cpp
   run_policy/s10_policy_gains.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
 )
+if(CMAKE_VERSION VERSION_LESS "3.18.0" OR NOT _s10_jobs GREATER_EQUAL 6)
+  set_source_files_properties(
+    state_machine/parameters/s10_control_parameters.cpp
+    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
+  )
+endif()
 
 add_library(onnxruntime SHARED IMPORTED)
 set_target_properties(onnxruntime PROPERTIES

@@ -55,10 +55,34 @@ bool ensure_atexit_registered() {
     return registered;
 }
 
-rmw_qos_profile_t make_qos_profile(size_t depth) {
+enum class DdsQosMode { kReliable, kSubBestEffort, kAllBestEffort };
+
+DdsQosMode get_dds_qos_mode() {
+    static const DdsQosMode mode = []() {
+        const char* env = std::getenv("S10_DDS_QOS");
+        if (!env || !env[0]) {
+            return DdsQosMode::kReliable;
+        }
+        if (std::strcmp(env, "best_effort") == 0 || std::strcmp(env, "sensor_data") == 0) {
+            return DdsQosMode::kSubBestEffort;
+        }
+        if (std::strcmp(env, "all_best_effort") == 0) {
+            return DdsQosMode::kAllBestEffort;
+        }
+        return DdsQosMode::kReliable;
+    }();
+    return mode;
+}
+
+rmw_qos_profile_t make_qos_profile(size_t depth, bool is_subscription) {
     rmw_qos_profile_t qos = rmw_qos_profile_default;
     qos.history = RMW_QOS_POLICY_HISTORY_KEEP_LAST;
     qos.depth = depth;
+    const DdsQosMode mode = get_dds_qos_mode();
+    if (mode == DdsQosMode::kAllBestEffort ||
+        (is_subscription && mode == DdsQosMode::kSubBestEffort)) {
+        qos.reliability = RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT;
+    }
     return qos;
 }
 
@@ -398,7 +422,7 @@ PubHandle create_publisher(
     impl->core = node->impl()->core;
 
     rcl_publisher_options_t pub_ops = rcl_publisher_get_default_options();
-    pub_ops.qos = make_qos_profile(qos_depth);
+    pub_ops.qos = make_qos_profile(qos_depth, false);
 
     rcl_ret_t ret = rcl_publisher_init(&impl->pub, &impl->core->node, type_support, topic_name, &pub_ops);
     if (ret != RCL_RET_OK) {
@@ -434,7 +458,7 @@ SubHandle create_subscription(
     impl->user_data = user_data;
 
     rcl_subscription_options_t sub_ops = rcl_subscription_get_default_options();
-    sub_ops.qos = make_qos_profile(qos_depth);
+    sub_ops.qos = make_qos_profile(qos_depth, true);
 
     rcl_ret_t ret = rcl_subscription_init(&impl->sub, &impl->core->node, type_support, topic_name, &sub_ops);
     if (ret != RCL_RET_OK) {

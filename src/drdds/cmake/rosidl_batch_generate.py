@@ -794,6 +794,181 @@ def _detect_job_limit() -> int | None:
     return None
 
 
+def _render_struct_idl(msg, emit_const_comments: bool = True) -> str:
+    from rosidl_adapter.msg import (
+        get_idl_type,
+        string_to_idl_string_literal,
+        to_idl_literal,
+    )
+
+    def _idl_type_id(idl_type: str) -> str:
+        return (
+            idl_type.replace("::", "__")
+            .replace("<", "__")
+            .replace(">", "")
+            .replace("[", "__")
+            .replace("]", "")
+        )
+
+    out: list[str] = []
+    typedefs: dict[str, str] = {}
+    for field in msg.fields:
+        idl_type = get_idl_type(field.type)
+        if field.type.is_fixed_size_array():
+            base_type = idl_type.split("[", 1)[0]
+            base_id = base_type.replace("::", "__")
+            if base_id != base_type:
+                if base_id not in typedefs:
+                    typedefs[base_id] = base_type
+                else:
+                    assert typedefs[base_id] == base_type
+            arr_id = f"{_idl_type_id(idl_type)}[{field.type.array_size}]"
+            if arr_id not in typedefs:
+                typedefs[arr_id] = base_id
+            else:
+                assert typedefs[arr_id] == base_id
+
+    for k, v in typedefs.items():
+        out.append(f"    typedef {v} {k};\n")
+
+    if msg.constants:
+        out.append(f"    module {msg.msg_name}_Constants {{\n")
+        for constant in msg.constants:
+            if emit_const_comments and constant.annotations.get("comment", []):
+                comments = constant.annotations["comment"]
+                out.append('      @verbatim (language="comment", text=')
+                for i, line in enumerate(comments):
+                    out.append(f"\n        {string_to_idl_string_literal(line)}")
+                    if i < len(comments) - 1:
+                        out.append(' "\\n"')
+                out.append(")\n")
+            c_type = get_idl_type(constant.type)
+            out.append(
+                f"      const {c_type} {constant.name} = {to_idl_literal(c_type, constant.value)};\n"
+            )
+        out.append("    };\n")
+
+    msg_comments = msg.annotations.get("comment", [])
+    if msg_comments:
+        out.append('    @verbatim (language="comment", text=')
+        for i, line in enumerate(msg_comments):
+            out.append(f"\n      {string_to_idl_string_literal(line)}")
+            if i < len(msg_comments) - 1:
+                out.append(' "\\n"')
+        out.append(")\n")
+
+    out.append(f"    struct {msg.msg_name} {{\n")
+    if msg.fields:
+        for i, field in enumerate(msg.fields):
+            if i > 0:
+                out.append("\n")
+            f_comments = field.annotations.get("comment", [])
+            if f_comments:
+                out.append('      @verbatim (language="comment", text=')
+                for j, line in enumerate(f_comments):
+                    out.append(f"\n        {string_to_idl_string_literal(line)}")
+                    if j < len(f_comments) - 1:
+                        out.append(' "\\n"')
+                out.append(")\n")
+            if field.default_value is not None:
+                out.append(
+                    f"      @default (value={to_idl_literal(get_idl_type(field.type), field.default_value)})\n"
+                )
+            if "unit" in field.annotations:
+                out.append(
+                    f"      @unit (value={string_to_idl_string_literal(field.annotations['unit'])})\n"
+                )
+            idl_type = get_idl_type(field.type)
+            if field.type.is_fixed_size_array():
+                idl_type = _idl_type_id(idl_type)
+            out.append(f"      {idl_type} {field.name};\n")
+    else:
+        out.append("      uint8 structure_needs_at_least_one_member;\n")
+    out.append("    };\n")
+    return "".join(out)
+
+
+def _direct_convert_to_idl(
+    package_dir,
+    package_name: str,
+    input_file,
+    output_dir,
+    emit_const_comments: bool,
+):
+    from rosidl_adapter.msg import get_include_file, parse_message_string
+    from rosidl_adapter.srv import parse_service_string
+
+    rel_posix = input_file.as_posix()
+    suffix = input_file.suffix
+    abs_in = package_dir / input_file
+    out_file = output_dir / input_file.with_suffix(".idl")
+
+    if suffix == ".msg":
+        content = abs_in.read_text(encoding="utf-8")
+        msg = parse_message_string(package_name, input_file.stem, content)
+        incs = sorted(
+            {
+                inc
+                for inc in (get_include_file(f.type) for f in msg.fields)
+                if inc is not None
+            }
+        )
+        header = (
+            f"// generated from rosidl_adapter/resource/msg.idl.em\n"
+            f"// with input from {package_name}/{rel_posix}\n"
+            f"// generated code does not contain a copyright notice\n\n"
+        )
+        inc_blk = "".join(f'#include "{inc}"\n' for inc in incs)
+        text = (
+            f"{header}{inc_blk}\n"
+            f"module {package_name} {{\n"
+            f"  module msg {{\n"
+            f"{_render_struct_idl(msg, emit_const_comments=emit_const_comments)}"
+            f"  }};\n"
+            f"}};\n"
+        )
+    elif suffix == ".srv":
+        content = abs_in.read_text(encoding="utf-8")
+        srv = parse_service_string(package_name, input_file.stem, content)
+        incs = sorted(
+            {
+                inc
+                for inc in (
+                    get_include_file(f.type)
+                    for f in (srv.request.fields + srv.response.fields)
+                )
+                if inc is not None
+            }
+        )
+        header = (
+            f"// generated from rosidl_adapter/resource/srv.idl.em\n"
+            f"// with input from {package_name}/{rel_posix}\n"
+            f"// generated code does not contain a copyright notice\n\n"
+        )
+        inc_blk = "".join(f'#include "{inc}"\n' for inc in incs)
+        text = (
+            f"{header}{inc_blk}\n"
+            f"module {package_name} {{\n"
+            f"  module srv {{\n"
+            f"{_render_struct_idl(srv.request, emit_const_comments=emit_const_comments)}"
+            f"{_render_struct_idl(srv.response, emit_const_comments=emit_const_comments)}"
+            f"  }};\n"
+            f"}};\n"
+        )
+    else:
+        return None
+
+    out_bytes = text.encode("iso-8859-1")
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if out_file.exists() and out_file.read_bytes() == out_bytes:
+            return out_file
+    except OSError:
+        pass
+    out_file.write_bytes(out_bytes)
+    return out_file
+
+
 def _run_adapt_wave0(
     pkg_name: str,
     args_file: str,
@@ -804,6 +979,7 @@ def _run_adapt_wave0(
 ) -> None:
     import contextlib
     import pathlib
+    import rosidl_adapter
     from rosidl_adapter import convert_to_idl
 
     input_files.add(os.path.abspath(args_file))
@@ -815,6 +991,13 @@ def _run_adapt_wave0(
     out_dir.mkdir(parents=True, exist_ok=True)
     out_file.parent.mkdir(parents=True, exist_ok=True)
 
+    struct_tpl = pathlib.Path(rosidl_adapter.__file__).parent / "resource" / "struct.idl.em"
+    emit_const_comments = True
+    try:
+        emit_const_comments = "constant.annotations.get('comment'" in struct_tpl.read_text(encoding="utf-8")
+    except OSError:
+        pass
+
     pairs: list[tuple[pathlib.Path, pathlib.Path]] = []
     for raw in tuples:
         basepath, rel = raw.rsplit(":", 1)
@@ -824,37 +1007,45 @@ def _run_adapt_wave0(
         (out_dir / rp.parent).mkdir(parents=True, exist_ok=True)
         pairs.append((bp, rp))
 
-    nworkers = min(max_workers, 4, len(pairs))
-    if nworkers <= 1 or len(pairs) < 6:
-        with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull):
-            idl_tuples = []
-            for bp, rp in pairs:
-                abs_idl = convert_to_idl(bp, pkg_name, rp, out_dir)
-                idl_tuples.append((out_dir, abs_idl.relative_to(out_dir)))
-    else:
-        children: list[int] = []
-        for wid in range(nworkers):
-            pid = os.fork()
-            if pid == 0:
-                code = 0
-                try:
-                    with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull):
-                        for bp, rp in pairs[wid::nworkers]:
-                            convert_to_idl(bp, pkg_name, rp, out_dir)
-                except Exception as exc:
-                    print(f"[drdds adapt worker {wid}] error: {exc}", file=sys.stderr)
-                    code = 1
-                finally:
-                    os._exit(code)
-            children.append(pid)
-        for pid in children:
-            _, status = os.waitpid(pid, 0)
-            if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
-                raise RuntimeError(f"Wave 0 rosidl_adapter worker failed with status {status}")
-        idl_tuples = [
-            (out_dir, rp.with_suffix(".idl"))
-            for _, rp in pairs
-        ]
+    idl_tuples: list[tuple[pathlib.Path, pathlib.Path]] = []
+    fallback_pairs: list[tuple[pathlib.Path, pathlib.Path]] = []
+    for bp, rp in pairs:
+        try:
+            res = _direct_convert_to_idl(bp, pkg_name, rp, out_dir, emit_const_comments)
+        except Exception:
+            res = None
+        if res is not None:
+            idl_tuples.append((out_dir, res.relative_to(out_dir)))
+        else:
+            fallback_pairs.append((bp, rp))
+            idl_tuples.append((out_dir, rp.with_suffix(".idl")))
+
+    if fallback_pairs:
+        nworkers = min(max_workers, 4, len(fallback_pairs))
+        if nworkers <= 1 or len(fallback_pairs) < 6:
+            with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull):
+                for bp, rp in fallback_pairs:
+                    convert_to_idl(bp, pkg_name, rp, out_dir)
+        else:
+            children: list[int] = []
+            for wid in range(nworkers):
+                pid = os.fork()
+                if pid == 0:
+                    code = 0
+                    try:
+                        with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull):
+                            for bp, rp in fallback_pairs[wid::nworkers]:
+                                convert_to_idl(bp, pkg_name, rp, out_dir)
+                    except Exception as exc:
+                        print(f"[drdds adapt worker {wid}] error: {exc}", file=sys.stderr)
+                        code = 1
+                    finally:
+                        os._exit(code)
+                children.append(pid)
+            for pid in children:
+                _, status = os.waitpid(pid, 0)
+                if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+                    raise RuntimeError(f"Wave 0 rosidl_adapter worker failed with status {status}")
 
     lines = "".join(f"{bp}:{rp}\n".replace(os.sep, "/") for bp, rp in idl_tuples)
     try:
