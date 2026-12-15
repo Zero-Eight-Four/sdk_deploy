@@ -196,7 +196,11 @@ include_directories(
 )
 
 # 运行时路径设置
-set(CMAKE_EXE_LINKER_FLAGS "-Wl,--disable-new-dtags")
+string(APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,--disable-new-dtags")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_linker.cmake" OPTIONAL)
+if(COMMAND s10_prefer_fast_linker)
+  s10_prefer_fast_linker(EXE)
+endif()
 set(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 
@@ -217,6 +221,14 @@ else()
     set(_s10_jobs "${_s10_nproc}")
   else()
     cmake_host_system_information(RESULT _s10_jobs QUERY NUMBER_OF_LOGICAL_CORES)
+  endif()
+endif()
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_cpu_topology.cmake" OPTIONAL)
+if(COMMAND s10_detect_big_cores)
+  s10_detect_big_cores()
+  if(BIG_CORE_COUNT GREATER 0 AND BIG_CORE_COUNT LESS_EQUAL 5)
+    set(_s10_jobs "${BIG_CORE_COUNT}")
   endif()
 endif()
 
@@ -246,6 +258,12 @@ set(S10_RL_DEPLOY_SOURCES
 )
 
 add_executable(rl_deploy ${S10_RL_DEPLOY_SOURCES})
+if(S10_TASKSET_PREFIX AND CMAKE_GENERATOR STREQUAL "Unix Makefiles")
+  # Only Unity objects are heavy. Make expands $@ before invoking the compiler
+  # launcher. Leave gains, control parameters, standalone math and links free.
+  set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/,$@),$(strip ${S10_TASKSET_PREFIX}))")
+  s10_pin_compile(rl_deploy)
+endif()
 target_compile_definitions(rl_deploy PRIVATE S10_MATH_EXTERN_TEMPLATE)
 if(_s10_ros_fast_ok AND _s10_ros_inc_dirs)
   target_include_directories(rl_deploy SYSTEM PRIVATE ${_s10_ros_inc_dirs})

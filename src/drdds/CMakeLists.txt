@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.5)
 project(drdds)
 
+# Keep a separately checked-out ROS package buildable without workspace helpers.
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_linker.cmake" OPTIONAL)
+if(COMMAND s10_prefer_fast_linker)
+  s10_prefer_fast_linker(SHARED MODULE)
+endif()
+
 # Default to C99
 if(NOT CMAKE_C_STANDARD)
   set(CMAKE_C_STANDARD 99)
@@ -14,6 +20,13 @@ endif()
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   add_compile_options(-w -pipe)
 endif()
+
+# Limit GCC heap tuning to generated code. C and C++ can use different drivers.
+foreach(_lang C CXX)
+  if(CMAKE_${_lang}_COMPILER_ID STREQUAL "GNU")
+    add_compile_options("$<$<COMPILE_LANGUAGE:${_lang}>:--param=ggc-min-heapsize=262144;--param=ggc-min-expand=150>")
+  endif()
+endforeach()
 
 if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.19.0")
   set(CMAKE_OPTIMIZE_DEPENDENCIES ON)
@@ -74,6 +87,15 @@ else()
     set(_drdds_jobs "${_drdds_nproc}")
   else()
     cmake_host_system_information(RESULT _drdds_jobs QUERY NUMBER_OF_LOGICAL_CORES)
+  endif()
+endif()
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_cpu_topology.cmake" OPTIONAL)
+if(COMMAND s10_detect_big_cores)
+  s10_detect_big_cores()
+  if(BIG_CORE_COUNT GREATER 0 AND BIG_CORE_COUNT LESS_EQUAL 5)
+    # This only changes Unity partitioning, not Make or ROSIDL parallelism.
+    set(_drdds_jobs "${BIG_CORE_COUNT}")
   endif()
 endif()
 
@@ -343,6 +365,9 @@ function(_drdds_decouple_compile_target tgt enable_unity num_chunks)
   set(_tgt_objects "")
   foreach(_obj IN LISTS _obj_targets)
     set_target_properties("${_obj}" PROPERTIES POSITION_INDEPENDENT_CODE ON ${_saved_sprops})
+    if(S10_TASKSET_PREFIX AND tgt MATCHES "^${PROJECT_NAME}__(rosidl_(typesupport_(introspection_cpp|fastrtps_cpp|fastrtps_c|cpp)|generator_py)|python)$")
+      s10_pin_compile("${_obj}")
+    endif()
     if(_all_incs)
       set_property(TARGET "${_obj}" APPEND PROPERTY INCLUDE_DIRECTORIES ${_all_incs})
     endif()
