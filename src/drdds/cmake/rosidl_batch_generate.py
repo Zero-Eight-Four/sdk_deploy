@@ -770,7 +770,7 @@ def _sync_stamp(stamp_path: str, input_files: set[str], build_dir: str) -> None:
     os.utime(stamp_path, ns=(stamp_ns, stamp_ns))
 
     for entry in os.scandir(build_dir):
-        if entry.is_dir() and (entry.name.startswith("rosidl_generator_") or entry.name.startswith("rosidl_typesupport_")):
+        if entry.is_dir() and entry.name.startswith(("rosidl_adapter", "rosidl_generator_", "rosidl_typesupport_")):
             for root, _, files in os.walk(entry.path):
                 for fn in files:
                     if fn.endswith("__arguments.json"):
@@ -794,21 +794,88 @@ def _detect_job_limit() -> int | None:
     return None
 
 
+def _run_adapt_wave0(
+    pkg_name: str,
+    args_file: str,
+    out_dir_str: str,
+    out_file_str: str,
+    max_workers: int,
+    input_files: set[str],
+) -> None:
+    import contextlib
+    import pathlib
+    from rosidl_adapter import convert_to_idl
+
+    input_files.add(os.path.abspath(args_file))
+    with open(args_file, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    tuples = data.get("non_idl_tuples", [])
+    out_dir = pathlib.Path(out_dir_str)
+    out_file = pathlib.Path(out_file_str)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+
+    pairs: list[tuple[pathlib.Path, pathlib.Path]] = []
+    for raw in tuples:
+        basepath, rel = raw.rsplit(":", 1)
+        bp = pathlib.Path(basepath)
+        rp = pathlib.Path(rel)
+        input_files.add(os.path.abspath(os.path.join(basepath, rel)))
+        (out_dir / rp.parent).mkdir(parents=True, exist_ok=True)
+        pairs.append((bp, rp))
+
+    nworkers = min(max_workers, 4, len(pairs))
+    if nworkers <= 1 or len(pairs) < 6:
+        with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull):
+            idl_tuples = []
+            for bp, rp in pairs:
+                abs_idl = convert_to_idl(bp, pkg_name, rp, out_dir)
+                idl_tuples.append((out_dir, abs_idl.relative_to(out_dir)))
+    else:
+        children: list[int] = []
+        for wid in range(nworkers):
+            pid = os.fork()
+            if pid == 0:
+                code = 0
+                try:
+                    with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull):
+                        for bp, rp in pairs[wid::nworkers]:
+                            convert_to_idl(bp, pkg_name, rp, out_dir)
+                except Exception as exc:
+                    print(f"[drdds adapt worker {wid}] error: {exc}", file=sys.stderr)
+                    code = 1
+                finally:
+                    os._exit(code)
+            children.append(pid)
+        for pid in children:
+            _, status = os.waitpid(pid, 0)
+            if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+                raise RuntimeError(f"Wave 0 rosidl_adapter worker failed with status {status}")
+        idl_tuples = [
+            (out_dir, rp.with_suffix(".idl"))
+            for _, rp in pairs
+        ]
+
+    lines = "".join(f"{bp}:{rp}\n".replace(os.sep, "/") for bp, rp in idl_tuples)
+    try:
+        if out_file.exists() and out_file.read_text(encoding="utf-8") == lines:
+            return
+    except OSError:
+        pass
+    out_file.write_text(lines, encoding="utf-8")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("manifest")
     ap.add_argument("--stamp", required=True)
     ap.add_argument("--fwd-hdr", default="")
     ap.add_argument("--jobs", type=int, default=0)
+    ap.add_argument("--adapt-pkg", default="")
+    ap.add_argument("--adapt-args", default="")
+    ap.add_argument("--adapt-out-dir", default="")
+    ap.add_argument("--adapt-out-file", default="")
     args = ap.parse_args()
-
-    jobs = _load_manifest(args.manifest)
-    idl_entries, input_files = _collect_idl_paths(jobs)
-    input_files.add(os.path.abspath(args.manifest))
-    input_files.add(os.path.abspath(__file__))
-
-    wave1 = [j for j in jobs if j["wave"] == 1]
-    wave2 = [j for j in jobs if j["wave"] == 2]
 
     try:
         avail_cpus = len(os.sched_getaffinity(0))
@@ -817,6 +884,27 @@ def main() -> int:
     env_limit = _detect_job_limit()
     eff_cpus = min(avail_cpus, env_limit) if env_limit is not None else avail_cpus
     eff_cpus = max(eff_cpus, 1)
+
+    extra_inputs: set[str] = set()
+    if args.adapt_pkg and args.adapt_args and args.adapt_out_dir and args.adapt_out_file:
+        _run_adapt_wave0(
+            args.adapt_pkg,
+            args.adapt_args,
+            args.adapt_out_dir,
+            args.adapt_out_file,
+            eff_cpus,
+            extra_inputs,
+        )
+
+    jobs = _load_manifest(args.manifest)
+    idl_entries, input_files = _collect_idl_paths(jobs)
+    input_files.update(extra_inputs)
+    input_files.add(os.path.abspath(args.manifest))
+    input_files.add(os.path.abspath(__file__))
+
+    wave1 = [j for j in jobs if j["wave"] == 1]
+    wave2 = [j for j in jobs if j["wave"] == 2]
+
     max_workers = (
         args.jobs
         if args.jobs > 0

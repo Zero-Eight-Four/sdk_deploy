@@ -1,13 +1,13 @@
 #include "mini_json.hpp"
 
 #include <cerrno>
+#include <climits>
 #if !defined(__GNUC__) && !defined(__clang__)
 #include <cmath>
 #endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <limits>
 
 namespace mini_json {
 
@@ -33,8 +33,9 @@ private:
     static constexpr int kMaxDepth = 512;
 
     [[noreturn]] void fail(const char* msg) const {
-        throw std::runtime_error(std::string("JSON parse error at offset ") +
-                                 std::to_string(static_cast<size_t>(cur_ - start_)) + ": " + msg);
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%zu", static_cast<size_t>(cur_ - start_));
+        throw std::runtime_error(std::string("JSON parse error at offset ") + buf + ": " + msg);
     }
 
     void skip_ws() {
@@ -224,7 +225,7 @@ private:
             return arr;
         }
         while (true) {
-            arr.arr_val_.push_back(parse_value(depth));
+            arr.arr_val_->push_back(parse_value(depth));
             skip_ws();
             char c = peek();
             if (c == ']') {
@@ -252,7 +253,7 @@ private:
             Value val = parse_value(depth);
             // Match nlohmann::json last-key-wins semantics for duplicate keys
             bool updated = false;
-            for (auto& kv : obj.obj_val_) {
+            for (auto& kv : *obj.obj_val_) {
                 if (kv.first == key) {
                     kv.second = std::move(val);
                     updated = true;
@@ -260,7 +261,7 @@ private:
                 }
             }
             if (!updated) {
-                obj.obj_val_.emplace_back(std::move(key), std::move(val));
+                obj.obj_val_->emplace_back(std::move(key), std::move(val));
             }
             skip_ws();
             char c = peek();
@@ -274,11 +275,57 @@ private:
 };
 
 Value::Value() = default;
-Value::~Value() = default;
-Value::Value(const Value&) = default;
-Value::Value(Value&&) noexcept = default;
-Value& Value::operator=(const Value&) = default;
-Value& Value::operator=(Value&&) noexcept = default;
+
+Value::~Value() {
+    delete arr_val_;
+    delete obj_val_;
+}
+
+Value::Value(const Value& o)
+    : kind_(o.kind_),
+      bool_val_(o.bool_val_),
+      int_val_(o.int_val_),
+      double_val_(o.double_val_),
+      str_val_(o.str_val_),
+      arr_val_(o.arr_val_ ? new ArrayType(*o.arr_val_) : nullptr),
+      obj_val_(o.obj_val_ ? new ObjectType(*o.obj_val_) : nullptr) {}
+
+Value::Value(Value&& o) noexcept
+    : kind_(o.kind_),
+      bool_val_(o.bool_val_),
+      int_val_(o.int_val_),
+      double_val_(o.double_val_),
+      str_val_(std::move(o.str_val_)),
+      arr_val_(o.arr_val_),
+      obj_val_(o.obj_val_) {
+    o.kind_ = Kind::Null;
+    o.arr_val_ = nullptr;
+    o.obj_val_ = nullptr;
+}
+
+Value& Value::operator=(const Value& o) {
+    if (this == &o) return *this;
+    Value tmp(o);
+    *this = std::move(tmp);
+    return *this;
+}
+
+Value& Value::operator=(Value&& o) noexcept {
+    if (this == &o) return *this;
+    delete arr_val_;
+    delete obj_val_;
+    kind_ = o.kind_;
+    bool_val_ = o.bool_val_;
+    int_val_ = o.int_val_;
+    double_val_ = o.double_val_;
+    str_val_ = std::move(o.str_val_);
+    arr_val_ = o.arr_val_;
+    obj_val_ = o.obj_val_;
+    o.kind_ = Kind::Null;
+    o.arr_val_ = nullptr;
+    o.obj_val_ = nullptr;
+    return *this;
+}
 
 Value::Value(const char* s) : kind_(Kind::String), str_val_(s ? s : "") {}
 Value::Value(std::string s) : kind_(Kind::String), str_val_(std::move(s)) {}
@@ -286,12 +333,14 @@ Value::Value(std::string s) : kind_(Kind::String), str_val_(std::move(s)) {}
 Value Value::array() {
     Value v;
     v.kind_ = Kind::Array;
+    v.arr_val_ = new ArrayType();
     return v;
 }
 
 Value Value::object() {
     Value v;
     v.kind_ = Kind::Object;
+    v.obj_val_ = new ObjectType();
     return v;
 }
 
@@ -302,31 +351,33 @@ Value Value::parse(const char* buf, size_t len) {
 }
 
 bool Value::contains(const std::string& key) const {
-    if (kind_ != Kind::Object) return false;
-    for (const auto& kv : obj_val_) {
+    if (kind_ != Kind::Object || !obj_val_) return false;
+    for (const auto& kv : *obj_val_) {
         if (kv.first == key) return true;
     }
     return false;
 }
 
 bool Value::contains(const char* key) const {
-    if (kind_ != Kind::Object || !key) return false;
-    for (const auto& kv : obj_val_) {
+    if (kind_ != Kind::Object || !key || !obj_val_) return false;
+    for (const auto& kv : *obj_val_) {
         if (kv.first == key) return true;
     }
     return false;
 }
 
 size_t Value::size() const {
-    if (kind_ == Kind::Array) return arr_val_.size();
-    if (kind_ == Kind::Object) return obj_val_.size();
+    if (kind_ == Kind::Array && arr_val_) return arr_val_->size();
+    if (kind_ == Kind::Object && obj_val_) return obj_val_->size();
     return 0;
 }
 
 const Value& Value::operator[](const std::string& key) const {
     if (kind_ != Kind::Object) throw std::runtime_error("JSON value is not an object");
-    for (const auto& kv : obj_val_) {
-        if (kv.first == key) return kv.second;
+    if (obj_val_) {
+        for (const auto& kv : *obj_val_) {
+            if (kv.first == key) return kv.second;
+        }
     }
     throw std::runtime_error("JSON key not found: " + key);
 }
@@ -334,18 +385,21 @@ const Value& Value::operator[](const std::string& key) const {
 Value& Value::operator[](const std::string& key) {
     if (kind_ == Kind::Null) kind_ = Kind::Object;
     if (kind_ != Kind::Object) throw std::runtime_error("JSON value is not an object");
-    for (auto& kv : obj_val_) {
+    if (!obj_val_) obj_val_ = new ObjectType();
+    for (auto& kv : *obj_val_) {
         if (kv.first == key) return kv.second;
     }
-    obj_val_.emplace_back(key, Value());
-    return obj_val_.back().second;
+    obj_val_->emplace_back(key, Value());
+    return obj_val_->back().second;
 }
 
 const Value& Value::operator[](const char* key) const {
     if (kind_ != Kind::Object) throw std::runtime_error("JSON value is not an object");
     const char* k = key ? key : "";
-    for (const auto& kv : obj_val_) {
-        if (kv.first == k) return kv.second;
+    if (obj_val_) {
+        for (const auto& kv : *obj_val_) {
+            if (kv.first == k) return kv.second;
+        }
     }
     throw std::runtime_error(std::string("JSON key not found: ") + k);
 }
@@ -354,41 +408,47 @@ Value& Value::operator[](const char* key) {
     if (kind_ == Kind::Null) kind_ = Kind::Object;
     if (kind_ != Kind::Object) throw std::runtime_error("JSON value is not an object");
     const char* k = key ? key : "";
-    for (auto& kv : obj_val_) {
+    if (!obj_val_) obj_val_ = new ObjectType();
+    for (auto& kv : *obj_val_) {
         if (kv.first == k) return kv.second;
     }
-    obj_val_.emplace_back(std::string(k), Value());
-    return obj_val_.back().second;
+    obj_val_->emplace_back(std::string(k), Value());
+    return obj_val_->back().second;
 }
 
 const Value& Value::operator[](size_t idx) const {
-    if (kind_ != Kind::Array || idx >= arr_val_.size()) {
+    if (kind_ != Kind::Array || !arr_val_ || idx >= arr_val_->size()) {
         throw std::runtime_error("JSON array index out of bounds");
     }
-    return arr_val_[idx];
+    return (*arr_val_)[idx];
 }
 
 Value& Value::operator[](size_t idx) {
-    if (kind_ != Kind::Array || idx >= arr_val_.size()) {
+    if (kind_ != Kind::Array || !arr_val_ || idx >= arr_val_->size()) {
         throw std::runtime_error("JSON array index out of bounds");
     }
-    return arr_val_[idx];
+    return (*arr_val_)[idx];
 }
 
 const Value::ArrayType& Value::as_array() const {
     if (kind_ != Kind::Array) throw std::runtime_error("JSON value is not an array");
-    return arr_val_;
+    if (!arr_val_) {
+        static const ArrayType kEmpty;
+        return kEmpty;
+    }
+    return *arr_val_;
 }
 
 Value::ArrayType& Value::as_array_mut() {
     if (kind_ == Kind::Null) kind_ = Kind::Array;
     if (kind_ != Kind::Array) throw std::runtime_error("JSON value is not an array");
-    return arr_val_;
+    if (!arr_val_) arr_val_ = new ArrayType();
+    return *arr_val_;
 }
 
 int Value::as_int() const {
     int64_t v = as_int64();
-    if (v < std::numeric_limits<int>::min() || v > std::numeric_limits<int>::max()) {
+    if (v < INT_MIN || v > INT_MAX) {
         throw std::runtime_error("JSON integer out of int range");
     }
     return static_cast<int>(v);
@@ -449,41 +509,51 @@ void dump_escaped(std::string& out, const std::string& s) {
 
 }  // namespace
 
+void Value::dump_to(std::string& out) const {
+    switch (kind_) {
+        case Kind::Null: out += "null"; break;
+        case Kind::Bool: out += (bool_val_ ? "true" : "false"); break;
+        case Kind::Int: {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(int_val_));
+            out += buf;
+            break;
+        }
+        case Kind::Double: {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "%.17g", double_val_);
+            out += buf;
+            break;
+        }
+        case Kind::String: dump_escaped(out, str_val_); break;
+        case Kind::Array:
+            out.push_back('[');
+            if (arr_val_) {
+                for (size_t i = 0; i < arr_val_->size(); ++i) {
+                    if (i > 0) out.push_back(',');
+                    (*arr_val_)[i].dump_to(out);
+                }
+            }
+            out.push_back(']');
+            break;
+        case Kind::Object:
+            out.push_back('{');
+            if (obj_val_) {
+                for (size_t i = 0; i < obj_val_->size(); ++i) {
+                    if (i > 0) out.push_back(',');
+                    dump_escaped(out, (*obj_val_)[i].first);
+                    out.push_back(':');
+                    (*obj_val_)[i].second.dump_to(out);
+                }
+            }
+            out.push_back('}');
+            break;
+    }
+}
+
 std::string Value::dump() const {
     std::string out;
-    auto emit = [&](auto& self, const Value& v) -> void {
-        switch (v.kind_) {
-            case Kind::Null: out += "null"; break;
-            case Kind::Bool: out += (v.bool_val_ ? "true" : "false"); break;
-            case Kind::Int: out += std::to_string(v.int_val_); break;
-            case Kind::Double: {
-                char buf[64];
-                std::snprintf(buf, sizeof(buf), "%.17g", v.double_val_);
-                out += buf;
-                break;
-            }
-            case Kind::String: dump_escaped(out, v.str_val_); break;
-            case Kind::Array:
-                out.push_back('[');
-                for (size_t i = 0; i < v.arr_val_.size(); ++i) {
-                    if (i > 0) out.push_back(',');
-                    self(self, v.arr_val_[i]);
-                }
-                out.push_back(']');
-                break;
-            case Kind::Object:
-                out.push_back('{');
-                for (size_t i = 0; i < v.obj_val_.size(); ++i) {
-                    if (i > 0) out.push_back(',');
-                    dump_escaped(out, v.obj_val_[i].first);
-                    out.push_back(':');
-                    self(self, v.obj_val_[i].second);
-                }
-                out.push_back('}');
-                break;
-        }
-    };
-    emit(emit, *this);
+    dump_to(out);
     return out;
 }
 

@@ -23,10 +23,14 @@ if(POLICY CMP0148)
   cmake_policy(SET CMP0148 OLD)
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/fast_ament_configure.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/fast_rosidl_helpers.cmake")
 drdds_find_python_once()
 
+fast_ament_templates_begin()
 find_package(ament_cmake REQUIRED)
+fast_ament_templates_end()
+fast_ament_package_xml()
 find_package(rosidl_default_generators REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -43,6 +47,9 @@ list(SORT SRV_FILES)
 list(TRANSFORM SRV_FILES PREPEND "srv/")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/fast_rosidl_batch.cmake")
+
+# Register LPT anchor target BEFORE rosidl_generate_interfaces() so Make schedules heaviest *_obj TUs first
+add_custom_target(${PROJECT_NAME}__lpt_first ALL)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   ${MSG_FILES}
@@ -68,15 +75,15 @@ else()
 endif()
 
 set(_drdds_unity_targets
-  ${PROJECT_NAME}__rosidl_generator_c
-  ${PROJECT_NAME}__rosidl_typesupport_fastrtps_c
   ${PROJECT_NAME}__rosidl_typesupport_fastrtps_cpp
-  ${PROJECT_NAME}__rosidl_typesupport_introspection_c
   ${PROJECT_NAME}__rosidl_typesupport_introspection_cpp
-  ${PROJECT_NAME}__rosidl_typesupport_c
+  ${PROJECT_NAME}__rosidl_typesupport_fastrtps_c
   ${PROJECT_NAME}__rosidl_typesupport_cpp
   ${PROJECT_NAME}__rosidl_generator_py
   ${PROJECT_NAME}__python
+  ${PROJECT_NAME}__rosidl_generator_c
+  ${PROJECT_NAME}__rosidl_typesupport_introspection_c
+  ${PROJECT_NAME}__rosidl_typesupport_c
 )
 
 set(_drdds_all_compiled_targets
@@ -311,6 +318,23 @@ foreach(_ct ${_drdds_all_compiled_targets})
       endif()
     endif()
     _drdds_decouple_compile_target("${_ct}" ${_use_unity} ${_bsz})
+  endif()
+endforeach()
+
+# Schedule heaviest compile object units first via LPT so critical-path TUs start at +0ms
+foreach(_lpt_tgt IN ITEMS
+  ${PROJECT_NAME}__rosidl_typesupport_fastrtps_cpp_obj
+  ${PROJECT_NAME}__rosidl_typesupport_introspection_cpp_obj
+  ${PROJECT_NAME}__rosidl_typesupport_fastrtps_c_obj
+  ${PROJECT_NAME}__rosidl_typesupport_cpp_obj
+  ${PROJECT_NAME}__rosidl_generator_py_obj
+  ${PROJECT_NAME}__python_obj
+  ${PROJECT_NAME}__rosidl_generator_c_obj
+  ${PROJECT_NAME}__rosidl_typesupport_introspection_c_obj
+  ${PROJECT_NAME}__rosidl_typesupport_c_obj
+)
+  if(TARGET ${_lpt_tgt})
+    add_dependencies(${PROJECT_NAME}__lpt_first ${_lpt_tgt})
   endif()
 endforeach()
 

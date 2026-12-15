@@ -73,13 +73,15 @@ public:
     std::string dump() const;
 
 private:
+    void dump_to(std::string& out) const;
+
     Kind kind_ = Kind::Null;
     bool bool_val_ = false;
     int64_t int_val_ = 0;
     double double_val_ = 0.0;
     std::string str_val_;
-    ArrayType arr_val_;
-    ObjectType obj_val_;
+    ArrayType* arr_val_ = nullptr;
+    ObjectType* obj_val_ = nullptr;
 
     friend class Parser;
 };

@@ -27,6 +27,8 @@ endif()
 file(WRITE "${_DRDDS_MANIFEST_TMP}" "")
 set_property(GLOBAL PROPERTY DRDDS_BATCH_ACTIVE TRUE)
 set_property(GLOBAL PROPERTY DRDDS_BATCH_DEPS "")
+set_property(GLOBAL PROPERTY DRDDS_BATCH_ADAPT_CMD "")
+set_property(GLOBAL PROPERTY DRDDS_BATCH_DEFERRED_IDLS "")
 
 # Fallback only if drdds_find_python_once() was not invoked beforehand
 if(NOT TARGET Python3::Interpreter)
@@ -100,7 +102,7 @@ if(NOT COMMAND _add_custom_command)
 
     foreach(_dep ${_deps})
       if(EXISTS "${_dep}" AND NOT IS_DIRECTORY "${_dep}")
-        if(NOT "${_dep}" MATCHES "^${PROJECT_BINARY_DIR}/rosidl_(generator|typesupport)_[^/]+/")
+        if(NOT "${_dep}" MATCHES "^${PROJECT_BINARY_DIR}/rosidl_(adapter|generator|typesupport)_[^/]+/")
           set_property(GLOBAL APPEND PROPERTY DRDDS_BATCH_DEPS "${_dep}")
         endif()
       endif()
@@ -112,6 +114,72 @@ if(NOT COMMAND _add_custom_command)
       DEPENDS "${_DRDDS_STAMP_FILE}"
       COMMENT ""
     )
+  endfunction()
+endif()
+
+if(NOT COMMAND _rosidl_adapt_interfaces)
+  function(rosidl_adapt_interfaces idl_var arguments_file)
+    get_property(_active GLOBAL PROPERTY DRDDS_BATCH_ACTIVE)
+    if(NOT _active OR NOT EXISTS "${arguments_file}")
+      _rosidl_adapt_interfaces(${idl_var} ${arguments_file} ${ARGN})
+      return()
+    endif()
+
+    cmake_parse_arguments(ARG "" "TARGET" "" ${ARGN})
+    if(ARG_UNPARSED_ARGUMENTS OR NOT ARG_TARGET)
+      _rosidl_adapt_interfaces(${idl_var} ${arguments_file} ${ARGN})
+      return()
+    endif()
+
+    file(READ "${arguments_file}" _args_json)
+    string(REGEX MATCHALL "\"([^\"\r\n]+:[^\"\r\n]+\\.(msg|srv))\"" _raw_matches "${_args_json}")
+    if(NOT _raw_matches)
+      _rosidl_adapt_interfaces(${idl_var} ${arguments_file} ${ARGN})
+      return()
+    endif()
+
+    set(_adapt_base "${CMAKE_CURRENT_BINARY_DIR}/rosidl_adapter")
+    set(_adapt_out_dir "${_adapt_base}/${PROJECT_NAME}")
+    set(_idl_output "${_adapt_base}/${ARG_TARGET}.idls")
+    file(MAKE_DIRECTORY "${_adapt_base}")
+
+    set(_out_tuples "")
+    set(_out_idls "")
+    set(_idls_txt "")
+    set_property(GLOBAL APPEND PROPERTY DRDDS_BATCH_DEPS "${arguments_file}")
+
+    foreach(_m IN LISTS _raw_matches)
+      string(REGEX REPLACE "^\"(.*)\"$" "\\1" _tp "${_m}")
+      if("${_tp}" MATCHES "^(.*):([^:]+)$")
+        set(_src_base "${CMAKE_MATCH_1}")
+        set(_src_rel "${CMAKE_MATCH_2}")
+        set(_abs_src "${_src_base}/${_src_rel}")
+        if(NOT EXISTS "${_abs_src}")
+          _rosidl_adapt_interfaces(${idl_var} ${arguments_file} ${ARGN})
+          return()
+        endif()
+        set_property(GLOBAL APPEND PROPERTY DRDDS_BATCH_DEPS "${_abs_src}")
+        string(REGEX REPLACE "\\.(msg|srv)$" ".idl" _rel_idl "${_src_rel}")
+        set(_tup "${_adapt_out_dir}:${_rel_idl}")
+        set(_abs_idl "${_adapt_out_dir}/${_rel_idl}")
+        if(NOT EXISTS "${_abs_idl}")
+          get_filename_component(_abs_idl_dir "${_abs_idl}" DIRECTORY)
+          file(MAKE_DIRECTORY "${_abs_idl_dir}")
+          file(WRITE "${_abs_idl}" "")
+        endif()
+        list(APPEND _out_tuples "${_tup}")
+        list(APPEND _out_idls "${_abs_idl}")
+        set(_idls_txt "${_idls_txt}${_tup}\n")
+      else()
+        _rosidl_adapt_interfaces(${idl_var} ${arguments_file} ${ARGN})
+        return()
+      endif()
+    endforeach()
+
+    _drdds_write_if_different("${_idl_output}" "${_idls_txt}")
+    set_property(GLOBAL PROPERTY DRDDS_BATCH_ADAPT_CMD "${PROJECT_NAME};${arguments_file};${_adapt_out_dir};${_idl_output}")
+    set_property(GLOBAL PROPERTY DRDDS_BATCH_DEFERRED_IDLS "${_out_idls}")
+    set(${idl_var} ${_out_tuples} PARENT_SCOPE)
   endfunction()
 endif()
 
@@ -202,11 +270,34 @@ macro(drdds_finalize_rosidl_batch target)
     set(_deps_cmake "${_deps_cmake} \"${_d}\"")
   endforeach()
 
+  get_property(_adapt_cmd GLOBAL PROPERTY DRDDS_BATCH_ADAPT_CMD)
+  set(_adapt_cli "")
+  if(_adapt_cmd)
+    list(LENGTH _adapt_cmd _adapt_len)
+    if(_adapt_len EQUAL 4)
+      list(GET _adapt_cmd 0 _a_pkg)
+      list(GET _adapt_cmd 1 _a_args)
+      list(GET _adapt_cmd 2 _a_outdir)
+      list(GET _adapt_cmd 3 _a_outfile)
+      set(_adapt_cli " --adapt-pkg \"${_a_pkg}\" --adapt-args \"${_a_args}\" --adapt-out-dir \"${_a_outdir}\" --adapt-out-file \"${_a_outfile}\"")
+    endif()
+  endif()
+
+  get_property(_deferred_idls GLOBAL PROPERTY DRDDS_BATCH_DEFERRED_IDLS)
+  if(_deferred_idls)
+    _add_custom_command(
+      OUTPUT ${_deferred_idls}
+      COMMAND true
+      DEPENDS "${_DRDDS_STAMP_FILE}"
+      COMMENT ""
+    )
+  endif()
+
   # Generate isolated subdirectory CMakeLists.txt so rosidl_batch.stamp has ONE
   # single owner and recipe across the entire Makefile graph.
   set(_sub_cmake "${_DRDDS_BATCH_DIR}/CMakeLists.txt")
   set(_sub_cmake_content
-    "add_custom_command(\n  OUTPUT \"${_DRDDS_STAMP_FILE}\"\n  COMMAND \"${_py_exe}\" \"${_DRDDS_BATCH_SCRIPT}\" \"${_DRDDS_MANIFEST_FILE}\" --stamp \"${_DRDDS_STAMP_FILE}\" --fwd-hdr \"${_DRDDS_FWD_HDR}\"\n  DEPENDS ${_deps_cmake}\n  COMMENT \"Generating ROSIDL interfaces (pre-warmed batch)\"\n  VERBATIM\n)\nadd_custom_target(${target}__rosidl_batch_codegen\n  DEPENDS \"${_DRDDS_STAMP_FILE}\"\n)\n"
+    "add_custom_command(\n  OUTPUT \"${_DRDDS_STAMP_FILE}\"\n  COMMAND \"${_py_exe}\" \"${_DRDDS_BATCH_SCRIPT}\" \"${_DRDDS_MANIFEST_FILE}\" --stamp \"${_DRDDS_STAMP_FILE}\" --fwd-hdr \"${_DRDDS_FWD_HDR}\"${_adapt_cli}\n  DEPENDS ${_deps_cmake}\n  COMMENT \"Generating ROSIDL interfaces (pre-warmed batch)\"\n  VERBATIM\n)\nadd_custom_target(${target}__rosidl_batch_codegen\n  DEPENDS \"${_DRDDS_STAMP_FILE}\"\n)\n"
   )
   _drdds_write_if_different("${_sub_cmake}" "${_sub_cmake_content}")
   add_subdirectory("${_DRDDS_BATCH_DIR}" _drdds_batch)
