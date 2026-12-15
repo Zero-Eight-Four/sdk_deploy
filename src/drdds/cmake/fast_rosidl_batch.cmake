@@ -9,6 +9,16 @@ set(_DRDDS_BATCH_DIR "${CMAKE_CURRENT_BINARY_DIR}/_drdds_batch")
 set(_DRDDS_STAMP_FILE "${_DRDDS_BATCH_DIR}/rosidl_batch.stamp")
 set(_DRDDS_FWD_HDR "${_DRDDS_BATCH_DIR}/introspection_cpp_fwd.hpp")
 set(_DRDDS_BATCH_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/rosidl_batch_generate.py")
+set(_DRDDS_EGG_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/drdds_fast_egg_info.py")
+if(DEFINED Python3_EXECUTABLE AND Python3_EXECUTABLE)
+  set(_DRDDS_PY_EXE "${Python3_EXECUTABLE}")
+elseif(DEFINED PYTHON_EXECUTABLE AND PYTHON_EXECUTABLE)
+  set(_DRDDS_PY_EXE "${PYTHON_EXECUTABLE}")
+elseif(TARGET Python3::Interpreter)
+  get_target_property(_DRDDS_PY_EXE Python3::Interpreter IMPORTED_LOCATION)
+else()
+  set(_DRDDS_PY_EXE "python3")
+endif()
 
 file(MAKE_DIRECTORY "${_DRDDS_BATCH_DIR}")
 if(NOT EXISTS "${_DRDDS_FWD_HDR}")
@@ -132,9 +142,14 @@ if(NOT COMMAND _add_custom_target)
       if(_CT_COMMAND AND _CT_WORKING_DIRECTORY)
         set(_copy_stamp "${PROJECT_BINARY_DIR}/ament_cmake_python/${PROJECT_NAME}.copy.stamp")
         set(_pkg_info "${_CT_WORKING_DIRECTORY}/${PROJECT_NAME}.egg-info/PKG-INFO")
+        if(_DRDDS_PY_EXE AND EXISTS "${_DRDDS_EGG_SCRIPT}")
+          set(_egg_cmd "${_DRDDS_PY_EXE}" "${_DRDDS_EGG_SCRIPT}" --src-dir "${_CT_WORKING_DIRECTORY}" --pkg "${PROJECT_NAME}")
+        else()
+          set(_egg_cmd ${_CT_COMMAND})
+        endif()
         _add_custom_command(
           OUTPUT "${_pkg_info}"
-          COMMAND ${_CT_COMMAND}
+          COMMAND ${_egg_cmd}
           WORKING_DIRECTORY "${_CT_WORKING_DIRECTORY}"
           DEPENDS "${_copy_stamp}" ament_cmake_python_copy_${PROJECT_NAME}
           VERBATIM

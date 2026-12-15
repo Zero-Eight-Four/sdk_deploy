@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <pthread.h>
+#include <stdexcept>
 #include <time.h>
 #include <type_traits>
 #include <unistd.h>
@@ -81,6 +82,7 @@ public:
             joinable_ = true;
         } else {
             delete box;
+            throw std::runtime_error("s10_posix::Thread: pthread_create failed");
         }
     }
 

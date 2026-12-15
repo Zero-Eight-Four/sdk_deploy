@@ -186,6 +186,280 @@ def _install_em_cache() -> None:
     em.Interpreter.execute = _fast_exec
 
 
+_FAST_IDL_TOKEN_RE = re.compile(
+    r"""
+    [ \t\r\n]+
+    | //[^\n]*
+    | /\*[\s\S]*?\*/
+    | ^\#[ \t]*include[ \t]+"([^"\n]+)"
+    | ::
+    | ([A-Za-z_][A-Za-z0-9_]*)
+    | ([0-9]+)
+    | ("(?:\\.|[^"\\])*")
+    | ([{};(),\[\]<>=@])
+    | (.)
+    """,
+    re.M | re.X,
+)
+
+
+class _FastParseFallback(Exception):
+    pass
+
+
+_ESCAPE_MAP = {
+    '"': '"',
+    "'": "'",
+    "\\": "\\",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "b": "\b",
+    "f": "\f",
+}
+
+
+def _decode_idl_string(tok: str) -> str:
+    raw = tok[1:-1]
+    if "\\" not in raw:
+        return raw
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        if i + 1 >= n:
+            raise _FastParseFallback("trailing backslash")
+        nxt = raw[i + 1]
+        if nxt in _ESCAPE_MAP:
+            out.append(_ESCAPE_MAP[nxt])
+            i += 2
+        else:
+            raise _FastParseFallback(f"unsupported escape \\{nxt}")
+    return "".join(out)
+
+
+def _tokenize_idl(text: str) -> list[tuple[str, str]]:
+    tokens: list[tuple[str, str]] = []
+    for m in _FAST_IDL_TOKEN_RE.finditer(text):
+        inc, ident, num, s, punct, bad = m.groups()
+        if inc is not None:
+            tokens.append(("INCLUDE", inc))
+        elif ident is not None:
+            tokens.append(("IDENT", ident))
+        elif num is not None:
+            tokens.append(("INT", num))
+        elif s is not None:
+            tokens.append(("STRING", s))
+        elif punct is not None:
+            tokens.append((punct, punct))
+        elif m.group(0).startswith("::"):
+            tokens.append(("::", "::"))
+        elif bad is not None:
+            raise _FastParseFallback(f"unexpected char {bad!r}")
+    return tokens
+
+
+def _fast_parse_idl_file(locator, rdef) -> object:
+    abs_p = str(locator.get_absolute_path())
+    with open(abs_p, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    toks = _tokenize_idl(text)
+    pos = 0
+    n = len(toks)
+    content = rdef.IdlContent()
+    typedefs: dict[str, object] = {}
+    basic_types = getattr(
+        rdef,
+        "BASIC_TYPES",
+        (
+            "short", "unsigned short", "long", "unsigned long",
+            "long long", "unsigned long long", "float", "double",
+            "long double", "char", "wchar", "boolean", "octet",
+            "int8", "uint8", "int16", "uint16", "int32", "uint32",
+            "int64", "uint64",
+        ),
+    )
+
+    def peek(offset: int = 0) -> tuple[str, str]:
+        idx = pos + offset
+        return toks[idx] if idx < n else ("EOF", "")
+
+    def consume(expected_kind: str | None = None) -> tuple[str, str]:
+        nonlocal pos
+        if pos >= n:
+            raise _FastParseFallback("unexpected EOF")
+        k, v = toks[pos]
+        if expected_kind is not None and k != expected_kind:
+            raise _FastParseFallback(f"expected {expected_kind}, got {k} ({v})")
+        pos += 1
+        return k, v
+
+    def parse_annotations() -> list[object]:
+        annots: list[object] = []
+        while peek()[0] == "@":
+            consume("@")
+            _, aname = consume("IDENT")
+            if aname != "verbatim":
+                raise _FastParseFallback(f"unsupported annotation @{aname}")
+            consume("(")
+            val: dict[str, str] = {}
+            while peek()[0] != ")":
+                _, k = consume("IDENT")
+                consume("=")
+                parts: list[str] = []
+                while peek()[0] == "STRING":
+                    parts.append(_decode_idl_string(consume("STRING")[1]))
+                if not parts:
+                    raise _FastParseFallback("expected string value in @verbatim")
+                val[k] = "".join(parts)
+                if peek()[0] == ",":
+                    consume(",")
+                elif peek()[0] != ")":
+                    raise _FastParseFallback(f"unexpected token in annotation: {peek()}")
+            consume(")")
+            annots.append(rdef.Annotation(aname, val))
+        return annots
+
+    def parse_type_spec() -> object:
+        k, v = consume("IDENT")
+        if v == "sequence":
+            consume("<")
+            elem_type = parse_type_spec()
+            if peek()[0] == ",":
+                consume(",")
+                max_sz = int(consume("INT")[1])
+                consume(">")
+                return rdef.BoundedSequence(elem_type, max_sz)
+            consume(">")
+            return rdef.UnboundedSequence(elem_type)
+        if v == "string":
+            if peek()[0] == "<":
+                consume("<")
+                max_len = int(consume("INT")[1])
+                consume(">")
+                return rdef.BoundedString(max_len)
+            return rdef.UnboundedString()
+        if peek()[0] == "::":
+            parts = [v]
+            while peek()[0] == "::":
+                consume("::")
+                parts.append(consume("IDENT")[1])
+            return rdef.NamespacedType(parts[:-1], parts[-1])
+        if v in typedefs:
+            return copy.deepcopy(typedefs[v])
+        # Handle two-word IDL basic types if encountered
+        if v == "unsigned" and peek()[0] == "IDENT" and peek()[1] in ("short", "long"):
+            v = f"unsigned {consume('IDENT')[1]}"
+            if v == "unsigned long" and peek()[0] == "IDENT" and peek()[1] == "long":
+                consume("IDENT")
+                v = "unsigned long long"
+        elif v == "long" and peek()[0] == "IDENT" and peek()[1] in ("long", "double"):
+            v = f"long {consume('IDENT')[1]}"
+        if v in basic_types:
+            return rdef.BasicType(v)
+        raise _FastParseFallback(f"unsupported type {v!r}")
+
+    def parse_scope(namespaces: list[str], is_top: bool = False) -> None:
+        pending_req: dict[str, object] = {}
+        while pos < n:
+            k, v = peek()
+            if not is_top and k == "}":
+                break
+            if is_top and k == "INCLUDE":
+                consume("INCLUDE")
+                content.elements.append(rdef.Include(v))
+                continue
+            annots = parse_annotations()
+            k, v = peek()
+            if k != "IDENT":
+                if annots:
+                    raise _FastParseFallback(f"dangling annotations before {k}")
+                break
+            if v == "module":
+                if annots:
+                    raise _FastParseFallback("annotated module")
+                consume("IDENT")
+                _, mod_name = consume("IDENT")
+                consume("{")
+                parse_scope(namespaces + [mod_name], is_top=False)
+                consume("}")
+                consume(";")
+            elif v == "typedef":
+                if annots:
+                    raise _FastParseFallback("annotated typedef")
+                consume("IDENT")
+                base_t = parse_type_spec()
+                _, alias = consume("IDENT")
+                if peek()[0] == "[":
+                    consume("[")
+                    arr_sz = int(consume("INT")[1])
+                    consume("]")
+                    typedefs[alias] = rdef.Array(base_t, arr_sz)
+                else:
+                    typedefs[alias] = base_t
+                consume(";")
+            elif v == "struct":
+                consume("IDENT")
+                _, st_name = consume("IDENT")
+                consume("{")
+                members: list[object] = []
+                while peek()[0] != "}":
+                    m_annots = parse_annotations()
+                    m_type = parse_type_spec()
+                    _, m_name = consume("IDENT")
+                    if peek()[0] == "[":
+                        consume("[")
+                        arr_sz = int(consume("INT")[1])
+                        consume("]")
+                        m_type = rdef.Array(m_type, arr_sz)
+                    consume(";")
+                    m = rdef.Member(m_type, m_name)
+                    if m_annots:
+                        m.annotations.extend(m_annots)
+                    members.append(m)
+                consume("}")
+                consume(";")
+                st = rdef.Structure(
+                    rdef.NamespacedType(list(namespaces), st_name),
+                    members=members,
+                )
+                if annots:
+                    st.annotations.extend(annots)
+                if namespaces and namespaces[-1] == "srv" and st_name.endswith("_Request"):
+                    base_srv = st_name[: -len("_Request")]
+                    if base_srv in pending_req:
+                        raise _FastParseFallback("duplicate srv request")
+                    pending_req[base_srv] = st
+                elif namespaces and namespaces[-1] == "srv" and st_name.endswith("_Response"):
+                    base_srv = st_name[: -len("_Response")]
+                    req_st = pending_req.pop(base_srv, None)
+                    if req_st is None:
+                        raise _FastParseFallback("unpaired srv response")
+                    content.elements.append(
+                        rdef.Service(
+                            rdef.NamespacedType(list(namespaces), base_srv),
+                            rdef.Message(req_st),
+                            rdef.Message(st),
+                        )
+                    )
+                else:
+                    content.elements.append(rdef.Message(st))
+            else:
+                raise _FastParseFallback(f"unsupported keyword {v!r}")
+        if pending_req:
+            raise _FastParseFallback("unpaired srv request")
+
+    parse_scope([], is_top=True)
+    if pos != n:
+        raise _FastParseFallback("trailing tokens")
+    return rdef.IdlFile(locator, content)
+
+
 def _install_idl_cache_and_prewarm(
     idl_entries: list[tuple[str, str]], max_workers: int = 1
 ) -> None:
@@ -204,82 +478,92 @@ def _install_idl_cache_and_prewarm(
             seen_abs.add(abs_p)
             unique_entries.append((base, rel, abs_p))
 
-    nw = min(max_workers, len(unique_entries), 6) if len(unique_entries) >= 4 else 1
-    if nw >= 2:
-        # Warm lark grammar once before os.fork() so workers share it COW.
-        rparser.parse_idl_string("module w { struct S { long x; }; };")
-        chunks = [unique_entries[i::nw] for i in range(nw) if unique_entries[i::nw]]
-        sel = selectors.DefaultSelector()
-        pids: list[int] = []
-        bufs: dict[int, list[bytes]] = {}
-        open_read_fds: list[int] = []
+    fallback_entries: list[tuple[str, str, str]] = []
+    for base, rel, abs_p in unique_entries:
+        loc = rdef.IdlLocator(base, rel)
         try:
-            for ch in chunks:
-                r_fd, w_fd = os.pipe()
-                pid = os.fork()
-                if pid == 0:
-                    os.close(r_fd)
-                    for fd in open_read_fds:
-                        os.close(fd)
-                    code = 0
-                    try:
-                        out = {}
-                        for base, rel, abs_p in ch:
-                            loc = rdef.IdlLocator(base, rel)
-                            out[abs_p] = orig_parse(loc).content
-                        payload = pickle.dumps(out, protocol=pickle.HIGHEST_PROTOCOL)
-                        view = memoryview(payload)
-                        written = 0
-                        while written < len(payload):
-                            written += os.write(w_fd, view[written:])
-                    except Exception:
-                        traceback.print_exc()
-                        code = 1
-                    finally:
-                        os.close(w_fd)
-                    os._exit(code)
-                os.close(w_fd)
-                os.set_blocking(r_fd, False)
-                open_read_fds.append(r_fd)
-                pids.append(pid)
-                bufs[r_fd] = []
-                sel.register(r_fd, selectors.EVENT_READ)
+            cache[abs_p] = _fast_parse_idl_file(loc, rdef).content
+        except _FastParseFallback:
+            fallback_entries.append((base, rel, abs_p))
 
-            while sel.get_map():
-                for key, _ in sel.select():
-                    fd = key.fd
-                    while True:
-                        try:
-                            data = os.read(fd, 65536)
-                        except BlockingIOError:
-                            break
-                        if not data:
-                            sel.unregister(fd)
+    if fallback_entries:
+        nw = min(max_workers, len(fallback_entries), 6) if len(fallback_entries) >= 4 else 1
+        if nw >= 2:
+            rparser.parse_idl_string("module w { struct S { long x; }; };")
+            chunks = [fallback_entries[i::nw] for i in range(nw) if fallback_entries[i::nw]]
+            sel = selectors.DefaultSelector()
+            pids: list[int] = []
+            bufs: dict[int, list[bytes]] = {}
+            open_read_fds: list[int] = []
+            try:
+                for ch in chunks:
+                    r_fd, w_fd = os.pipe()
+                    pid = os.fork()
+                    if pid == 0:
+                        os.close(r_fd)
+                        for fd in open_read_fds:
                             os.close(fd)
-                            break
-                        bufs[fd].append(data)
-        finally:
-            sel.close()
+                        code = 0
+                        try:
+                            out = {}
+                            for base, rel, abs_p in ch:
+                                loc = rdef.IdlLocator(base, rel)
+                                out[abs_p] = orig_parse(loc).content
+                            payload = pickle.dumps(out, protocol=pickle.HIGHEST_PROTOCOL)
+                            view = memoryview(payload)
+                            written = 0
+                            while written < len(payload):
+                                written += os.write(w_fd, view[written:])
+                        except Exception:
+                            traceback.print_exc()
+                            code = 1
+                        finally:
+                            os.close(w_fd)
+                        os._exit(code)
+                    os.close(w_fd)
+                    os.set_blocking(r_fd, False)
+                    open_read_fds.append(r_fd)
+                    pids.append(pid)
+                    bufs[r_fd] = []
+                    sel.register(r_fd, selectors.EVENT_READ)
 
-        for pid in pids:
-            _, status = os.waitpid(pid, 0)
-            if os.WIFSIGNALED(status) or os.WEXITSTATUS(status) != 0:
-                raise RuntimeError(f"Parallel IDL parse worker failed (status={status})")
+                while sel.get_map():
+                    for key, _ in sel.select():
+                        fd = key.fd
+                        while True:
+                            try:
+                                data = os.read(fd, 65536)
+                            except BlockingIOError:
+                                break
+                            if not data:
+                                sel.unregister(fd)
+                                os.close(fd)
+                                break
+                            bufs[fd].append(data)
+            finally:
+                sel.close()
 
-        for fd in open_read_fds:
-            cache.update(pickle.loads(b"".join(bufs[fd])))
-    else:
-        for base, rel, abs_p in unique_entries:
-            loc = rdef.IdlLocator(base, rel)
-            idl_file = orig_parse(loc)
-            cache[abs_p] = idl_file.content
+            for pid in pids:
+                _, status = os.waitpid(pid, 0)
+                if os.WIFSIGNALED(status) or os.WEXITSTATUS(status) != 0:
+                    raise RuntimeError(f"Parallel IDL parse worker failed (status={status})")
+
+            for fd in open_read_fds:
+                cache.update(pickle.loads(b"".join(bufs[fd])))
+        else:
+            for base, rel, abs_p in fallback_entries:
+                loc = rdef.IdlLocator(base, rel)
+                cache[abs_p] = orig_parse(loc).content
 
     def cached_parse_idl_file(locator, png_file=None):
         if png_file is None:
             key = os.path.realpath(str(locator.get_absolute_path()))
             content = cache.get(key)
             if content is None:
-                idl_file = orig_parse(locator)
+                try:
+                    idl_file = _fast_parse_idl_file(locator, rdef)
+                except _FastParseFallback:
+                    idl_file = orig_parse(locator)
                 cache[key] = idl_file.content
                 return idl_file
             return rdef.IdlFile(locator, copy.deepcopy(content))
@@ -499,6 +783,17 @@ def _sync_stamp(stamp_path: str, input_files: set[str], build_dir: str) -> None:
                         pass
 
 
+def _detect_job_limit() -> int | None:
+    raw = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    mf = os.environ.get("MAKEFLAGS", "")
+    m = re.search(r"(?:^|\s)-j\s*([0-9]+)\b", mf)
+    if m and int(m.group(1)) > 0:
+        return int(m.group(1))
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("manifest")
@@ -519,9 +814,16 @@ def main() -> int:
         avail_cpus = len(os.sched_getaffinity(0))
     except AttributeError:
         avail_cpus = os.cpu_count() or 4
-    max_workers = args.jobs if args.jobs > 0 else min(max(len(wave2), 1), max(avail_cpus, 1))
+    env_limit = _detect_job_limit()
+    eff_cpus = min(avail_cpus, env_limit) if env_limit is not None else avail_cpus
+    eff_cpus = max(eff_cpus, 1)
+    max_workers = (
+        args.jobs
+        if args.jobs > 0
+        else min(max(len(wave1) + len(wave2), 1), eff_cpus)
+    )
 
-    _install_idl_cache_and_prewarm(idl_entries, max_workers=max(avail_cpus, 1))
+    _install_idl_cache_and_prewarm(idl_entries, max_workers=eff_cpus)
 
     _run_jobs_dag(wave1, wave2, max_workers)
 
