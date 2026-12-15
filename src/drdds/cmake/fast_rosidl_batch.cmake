@@ -27,6 +27,7 @@ endif()
 file(WRITE "${_DRDDS_MANIFEST_TMP}" "")
 set_property(GLOBAL PROPERTY DRDDS_BATCH_ACTIVE TRUE)
 set_property(GLOBAL PROPERTY DRDDS_BATCH_DEPS "")
+set_property(GLOBAL PROPERTY DRDDS_BATCH_OUTPUTS "")
 set_property(GLOBAL PROPERTY DRDDS_BATCH_ADAPT_CMD "")
 set_property(GLOBAL PROPERTY DRDDS_BATCH_DEFERRED_IDLS "")
 set_property(GLOBAL PROPERTY DRDDS_PY_PKG_SRC_DIR "")
@@ -53,70 +54,49 @@ if(NOT COMMAND _add_custom_command)
       return()
     endif()
 
-    set(_keywords
-      OUTPUT COMMAND ARGS MAIN_DEPENDENCY DEPENDS BYPRODUCTS IMPLICIT_DEPENDS
-      WORKING_DIRECTORY COMMENT DEPFILE JOB_POOL TARGET POST_BUILD PRE_BUILD
-      PRE_LINK VERBATIM APPEND USES_TERMINAL COMMAND_EXPAND_LISTS)
-
-    set(_mode "")
-    set(_outputs "")
+    # Parse long OUTPUT and DEPENDS lists in CMake's native parser. PARSE_ARGV
+    # keeps quoted semicolons in command arguments such as --typesupport-impls.
+    cmake_parse_arguments(PARSE_ARGV 0 _cmd
+      "POST_BUILD;PRE_BUILD;PRE_LINK;VERBATIM;APPEND;USES_TERMINAL;COMMAND_EXPAND_LISTS"
+      "MAIN_DEPENDENCY;WORKING_DIRECTORY;COMMENT;DEPFILE;JOB_POOL;TARGET"
+      "OUTPUT;COMMAND;ARGS;DEPENDS;BYPRODUCTS;IMPLICIT_DEPENDS")
+    set(_outputs "${_cmd_OUTPUT}")
+    set(_cwd "${_cmd_WORKING_DIRECTORY}")
+    if(NOT _cwd)
+      set(_cwd "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
     set(_cmd_tokens "")
     set(_deps "")
-    set(_cwd "${CMAKE_CURRENT_BINARY_DIR}")
-    set(_has_gen_args FALSE)
     set(_expect_gen_args_file FALSE)
-
-    math(EXPR _last_idx "${ARGC} - 1")
-    foreach(_i RANGE 0 ${_last_idx})
-      set(_tok "${ARGV${_i}}")
-      if(_tok IN_LIST _keywords)
+    foreach(_tok IN LISTS _cmd_COMMAND _cmd_ARGS)
+      if(_expect_gen_args_file)
+        list(APPEND _deps "${_tok}")
         set(_expect_gen_args_file FALSE)
-        if(_tok STREQUAL "COMMAND" OR _tok STREQUAL "ARGS" OR _tok STREQUAL "OUTPUT"
-           OR _tok STREQUAL "DEPENDS" OR _tok STREQUAL "WORKING_DIRECTORY")
-          set(_mode "${_tok}")
-        else()
-          set(_mode "OTHER")
-        endif()
-      else()
-        if(_mode STREQUAL "OUTPUT")
-          list(APPEND _outputs "${_tok}")
-        elseif(_mode STREQUAL "COMMAND" OR _mode STREQUAL "ARGS")
-          if(_expect_gen_args_file)
-            set(_expect_gen_args_file FALSE)
-            list(APPEND _deps "${_tok}")
-          elseif(_tok STREQUAL "--generator-arguments-file")
-            set(_has_gen_args TRUE)
-            set(_expect_gen_args_file TRUE)
-          endif()
-          if("${_cmd_tokens}" STREQUAL "")
-            set(_cmd_tokens "${_tok}")
-          elseif(NOT "${_tok}" STREQUAL "")
-            set(_cmd_tokens "${_cmd_tokens}<|>${_tok}")
-          endif()
-        elseif(_mode STREQUAL "DEPENDS")
-          list(APPEND _deps "${_tok}")
-        elseif(_mode STREQUAL "WORKING_DIRECTORY")
-          set(_cwd "${_tok}")
-        endif()
+      elseif(_tok STREQUAL "--generator-arguments-file")
+        set(_expect_gen_args_file TRUE)
+      endif()
+      if("${_cmd_tokens}" STREQUAL "")
+        set(_cmd_tokens "${_tok}")
+      elseif(NOT "${_tok}" STREQUAL "")
+        string(APPEND _cmd_tokens "<|>${_tok}")
       endif()
     endforeach()
 
-    if(NOT _outputs OR NOT _has_gen_args)
+    if(NOT _outputs OR NOT _deps OR _expect_gen_args_file)
       _add_custom_command(${ARGN})
       return()
     endif()
+    list(APPEND _deps ${_cmd_DEPENDS})
 
     file(APPEND "${_DRDDS_MANIFEST_TMP}" "${_cwd}\t${_cmd_tokens}\n")
     if(_deps)
       set_property(GLOBAL APPEND PROPERTY DRDDS_BATCH_DEPS ${_deps})
     endif()
 
-    _add_custom_command(
-      OUTPUT ${_outputs}
-      COMMAND true
-      DEPENDS "${_DRDDS_STAMP_FILE}"
-      COMMENT ""
-    )
+    # The batch target owns these files. Do not attach a duplicate no-op
+    # recipe to every generated source in each consuming OBJECT target.
+    set_source_files_properties(${_outputs} PROPERTIES GENERATED TRUE)
+    set_property(GLOBAL APPEND PROPERTY DRDDS_BATCH_OUTPUTS ${_outputs})
   endfunction()
 endif()
 
@@ -347,7 +327,7 @@ macro(drdds_finalize_rosidl_batch target)
   endif()
   set(_raw_deps "")
   foreach(_dep IN LISTS _raw_deps_in)
-    if(NOT "${_dep}" MATCHES "^${PROJECT_BINARY_DIR}/rosidl_(adapter|generator|typesupport)_[^/]+/")
+    if(NOT "${_dep}" MATCHES "^${PROJECT_BINARY_DIR}/rosidl_(adapter|(generator|typesupport)_[^/]+)/")
       if(EXISTS "${_dep}" AND NOT IS_DIRECTORY "${_dep}")
         list(APPEND _raw_deps "${_dep}")
       endif()
@@ -383,19 +363,16 @@ macro(drdds_finalize_rosidl_batch target)
 
   get_property(_deferred_idls GLOBAL PROPERTY DRDDS_BATCH_DEFERRED_IDLS)
   if(_deferred_idls)
-    _add_custom_command(
-      OUTPUT ${_deferred_idls}
-      COMMAND true
-      DEPENDS "${_DRDDS_STAMP_FILE}"
-      COMMENT ""
-    )
+    set_source_files_properties(${_deferred_idls} PROPERTIES GENERATED TRUE)
+    set_property(GLOBAL APPEND PROPERTY DRDDS_BATCH_OUTPUTS ${_deferred_idls})
   endif()
 
   # Generate isolated subdirectory CMakeLists.txt so rosidl_batch.stamp has ONE
   # single owner and recipe across the entire Makefile graph.
   set(_sub_cmake "${_DRDDS_BATCH_DIR}/CMakeLists.txt")
+  get_property(_batch_outputs GLOBAL PROPERTY DRDDS_BATCH_OUTPUTS)
   set(_sub_cmake_content
-    "add_custom_command(\n  OUTPUT \"${_DRDDS_STAMP_FILE}\"\n  COMMAND \"${_py_exe}\" \"${_DRDDS_BATCH_SCRIPT}\" \"${_DRDDS_MANIFEST_FILE}\" --stamp \"${_DRDDS_STAMP_FILE}\" --fwd-hdr \"${_DRDDS_FWD_HDR}\"${_adapt_cli}\n  DEPENDS ${_deps_cmake}\n  COMMENT \"Generating ROSIDL interfaces (pre-warmed batch)\"\n  VERBATIM\n)\nadd_custom_target(${target}__rosidl_batch_codegen\n  DEPENDS \"${_DRDDS_STAMP_FILE}\"\n)\n"
+    "add_custom_command(\n  OUTPUT \"${_DRDDS_STAMP_FILE}\"\n  BYPRODUCTS \${_batch_outputs}\n  COMMAND \"${_py_exe}\" \"${_DRDDS_BATCH_SCRIPT}\" \"${_DRDDS_MANIFEST_FILE}\" --stamp \"${_DRDDS_STAMP_FILE}\" --fwd-hdr \"${_DRDDS_FWD_HDR}\"${_adapt_cli}\n  DEPENDS ${_deps_cmake}\n  COMMENT \"Generating ROSIDL interfaces (pre-warmed batch)\"\n  VERBATIM\n)\nadd_custom_target(${target}__rosidl_batch_codegen\n  DEPENDS \"${_DRDDS_STAMP_FILE}\"\n)\n"
   )
   _drdds_write_if_different("${_sub_cmake}" "${_sub_cmake_content}")
   add_subdirectory("${_DRDDS_BATCH_DIR}" _drdds_batch)

@@ -3,6 +3,8 @@ if(POLICY CMP0087)
   cmake_policy(SET CMP0087 NEW)
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_make.cmake" OPTIONAL)
+
 # Configure target platform before project() for cross-compiler settings
 set(BUILD_PLATFORM "x86" CACHE STRING "Target platform (x86 or arm)")
 if(BUILD_PLATFORM STREQUAL "arm")
@@ -333,9 +335,17 @@ install(TARGETS rl_deploy
 )
 
 # 确保同一秒内连续修改并重建时，安装目录二进制与最新构建产物保持严格一致（不破坏 --symlink-install 符号链接）
-install(CODE
-  "if(NOT IS_SYMLINK \"\${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/rl_deploy\")\n  execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"$<TARGET_FILE:rl_deploy>\" \"\${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/rl_deploy\")\nendif()"
-)
+set(_s10_installed "\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/rl_deploy")
+install(CODE "
+  if(NOT IS_SYMLINK \"${_s10_installed}\")
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+      file(COPY_FILE \"$<TARGET_FILE:rl_deploy>\" \"${_s10_installed}\" ONLY_IF_DIFFERENT)
+    else()
+      execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different
+        \"$<TARGET_FILE:rl_deploy>\" \"${_s10_installed}\")
+    endif()
+  endif()
+")
 
 ament_package()
 set_property(GLOBAL PROPERTY _S10_PY3_DEDUP_ACTIVE FALSE)

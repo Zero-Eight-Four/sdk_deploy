@@ -68,6 +68,7 @@ def _collect_idl_paths(jobs: list[dict]) -> tuple[list[tuple[str, str]], set[str
     """Return unique (base_path, rel_path) package idl_tuples, input paths, and mark Wave 1 deps."""
     seen_real: dict[str, tuple[str, str]] = {}
     input_files: set[str] = set()
+    seen_paths: set[str] = set()
     for job in jobs:
         af = job.get("args_file")
         if not af or not os.path.exists(af):
@@ -85,12 +86,14 @@ def _collect_idl_paths(jobs: list[dict]) -> tuple[list[tuple[str, str]], set[str
             if ":" in item:
                 base, rel = item.rsplit(":", 1)
                 abs_p = os.path.join(base, rel)
+                if abs_p in seen_paths:
+                    continue
+                seen_paths.add(abs_p)
                 real_p = os.path.realpath(abs_p)
                 seen_real.setdefault(real_p, (base, rel))
                 input_files.add(abs_p)
         for dep in data.get("target_dependencies", []):
-            if os.path.exists(dep):
-                input_files.add(dep)
+            input_files.add(dep)
     return list(seen_real.values()), input_files
 
 
@@ -752,7 +755,7 @@ def _make_description_c_unity_safe(build_dir: str) -> None:
                 fh.write(new_txt)
 
 
-def _sync_stamp(stamp_path: str, input_files: set[str], build_dir: str) -> None:
+def _sync_stamp(stamp_path: str, input_files: set[str]) -> None:
     max_in_ns = 0
     for f in input_files:
         try:
@@ -768,19 +771,6 @@ def _sync_stamp(stamp_path: str, input_files: set[str], build_dir: str) -> None:
     with open(stamp_path, "w", encoding="utf-8") as fh:
         fh.write(f"ok {stamp_ns}\n")
     os.utime(stamp_path, ns=(stamp_ns, stamp_ns))
-
-    for entry in os.scandir(build_dir):
-        if entry.is_dir() and entry.name.startswith(("rosidl_adapter", "rosidl_generator_", "rosidl_typesupport_")):
-            for root, _, files in os.walk(entry.path):
-                for fn in files:
-                    if fn.endswith("__arguments.json"):
-                        continue
-                    fp = os.path.join(root, fn)
-                    try:
-                        if os.stat(fp).st_mtime_ns < stamp_ns:
-                            os.utime(fp, ns=(stamp_ns, stamp_ns))
-                    except OSError:
-                        pass
 
 
 def _detect_job_limit() -> int | None:
@@ -1111,7 +1101,7 @@ def main() -> int:
     if args.fwd_hdr:
         _generate_introspection_cpp_fwd(build_dir, args.fwd_hdr)
 
-    _sync_stamp(args.stamp, input_files, build_dir)
+    _sync_stamp(args.stamp, input_files)
     return 0
 
 

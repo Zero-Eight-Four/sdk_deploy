@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.5)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_make.cmake" OPTIONAL)
 project(drdds)
 
 # Keep a separately checked-out ROS package buildable without workspace helpers.
