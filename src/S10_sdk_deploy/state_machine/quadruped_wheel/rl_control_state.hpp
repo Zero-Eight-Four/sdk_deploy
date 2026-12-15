@@ -45,7 +45,7 @@ private:
     std::atomic<int> rbs_write_index_{0};
     int getrbsReadIndex() const { return 1 - rbs_write_index_.load(std::memory_order_acquire); }
 
-    int state_run_cnt_;
+    std::atomic<int> state_run_cnt_{-1};
 
     std::shared_ptr<PolicyRunnerBase> policy_ptr_;
     std::shared_ptr<S10PolicyRunner> s10_policy_;

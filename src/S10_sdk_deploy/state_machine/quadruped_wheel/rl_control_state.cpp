@@ -48,7 +48,8 @@ void RLControlState::UpdateRobotObservation() {
 void RLControlState::PolicyRunner() {
     int run_cnt_record = -1;
     while (start_flag_.load(std::memory_order_acquire)) {
-        if (state_run_cnt_ % policy_ptr_->decimation_ == 0 && state_run_cnt_ != run_cnt_record) {
+        const int run_cnt = state_run_cnt_.load(std::memory_order_acquire);
+        if (run_cnt >= 0 && run_cnt % policy_ptr_->decimation_ == 0 && run_cnt != run_cnt_record) {
             timespec start_timestamp, end_timestamp;
             clock_gettime(CLOCK_MONOTONIC, &start_timestamp);
             auto ra = policy_ptr_->getRobotAction(rbs_[getrbsReadIndex()], *(uc_ptr_->GetUserCommand()));
@@ -56,7 +57,7 @@ void RLControlState::PolicyRunner() {
             MatXf res = ra.ConvertToMat();
 
             ri_ptr_->SetJointCommand(res);
-            run_cnt_record = state_run_cnt_;
+            run_cnt_record = run_cnt;
             clock_gettime(CLOCK_MONOTONIC, &end_timestamp);
             policy_cost_time_ = (end_timestamp.tv_sec - start_timestamp.tv_sec) * 1e3
                                 + (end_timestamp.tv_nsec - start_timestamp.tv_nsec) / 1e6;
@@ -66,10 +67,10 @@ void RLControlState::PolicyRunner() {
 }
 
 void RLControlState::OnEnter() {
-    state_run_cnt_ = -1;
+    state_run_cnt_.store(-1, std::memory_order_release);
     start_flag_.store(true, std::memory_order_release);
-    run_policy_thread_ = s10_posix::Thread([this]() { PolicyRunner(); });
     policy_ptr_->OnEnter();
+    run_policy_thread_ = s10_posix::Thread([this]() { PolicyRunner(); });
     StateBase::msfb_.UpdateCurrentState(RobotMotionState::RLControlMode);
 }
 
@@ -78,12 +79,12 @@ void RLControlState::OnExit() {
     if (run_policy_thread_.joinable()) {
         run_policy_thread_.join();
     }
-    state_run_cnt_ = -1;
+    state_run_cnt_.store(-1, std::memory_order_release);
 }
 
 void RLControlState::Run() {
     UpdateRobotObservation();
-    state_run_cnt_++;
+    state_run_cnt_.fetch_add(1, std::memory_order_release);
 }
 
 bool RLControlState::LoseControlJudge() {

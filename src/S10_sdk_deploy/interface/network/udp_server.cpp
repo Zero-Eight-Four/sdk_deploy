@@ -30,9 +30,17 @@ UdpServer::UdpServer(GamepadInterface* gp) : mGamepadInterface_(gp) {
 UdpServer::~UdpServer() {
     mIsRunning_ = false;
 
+    if (mFd >= 0) {
+        shutdown(mFd, SHUT_RDWR);
+    }
+
     if (mServerThread_.joinable()) {
         mServerThread_.join();
     }
+
+    // Join all worker threads before closing socket or dropping non-owning interface pointer.
+    mThreadPool_.reset();
+    mPktFrame_.reset();
 
     if (mFd >= 0) {
         std::puts("Closing UDP socket...");
@@ -59,6 +67,7 @@ bool UdpServer::Init() {
     if (setsockopt(mFd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) {
         perror("Set timeout failed");
         close(mFd);
+        mFd = -1;
         return false;
     }
 
@@ -73,6 +82,7 @@ bool UdpServer::Init() {
     if (bind(mFd, (struct sockaddr*)&serverAddr, sizeof(serverAddr)) < 0) {
         perror("Bind failed");
         close(mFd);
+        mFd = -1;
         return false;
     }
 
@@ -80,6 +90,10 @@ bool UdpServer::Init() {
 }
 
 void UdpServer::RecvLoop() {
+    if (mFd < 0) {
+        return;
+    }
+
     struct sockaddr_in client_addr;
     socklen_t client_addr_len = sizeof(client_addr);
 
@@ -88,6 +102,10 @@ void UdpServer::RecvLoop() {
     while (mIsRunning_) {
         ssize_t recvLen =
             recvfrom(mFd, buffer.data(), UDP_BUFFER_SIZE, 0, (struct sockaddr*)&client_addr, &client_addr_len);
+
+        if (!mIsRunning_ || recvLen == 0) {
+            break;
+        }
 
         if (recvLen > 0) {
             auto data = std::make_shared<std::vector<char>>(buffer.begin(), buffer.begin() + recvLen);

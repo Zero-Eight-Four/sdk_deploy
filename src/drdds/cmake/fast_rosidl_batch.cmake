@@ -370,6 +370,7 @@ macro(drdds_finalize_rosidl_batch target)
   # Generate isolated subdirectory CMakeLists.txt so rosidl_batch.stamp has ONE
   # single owner and recipe across the entire Makefile graph.
   set(_sub_cmake "${_DRDDS_BATCH_DIR}/CMakeLists.txt")
+  set_property(GLOBAL APPEND PROPERTY DRDDS_BATCH_OUTPUTS "${_DRDDS_FWD_HDR}")
   get_property(_batch_outputs GLOBAL PROPERTY DRDDS_BATCH_OUTPUTS)
   set(_sub_cmake_content
     "add_custom_command(\n  OUTPUT \"${_DRDDS_STAMP_FILE}\"\n  BYPRODUCTS \${_batch_outputs}\n  COMMAND \"${_py_exe}\" \"${_DRDDS_BATCH_SCRIPT}\" \"${_DRDDS_MANIFEST_FILE}\" --stamp \"${_DRDDS_STAMP_FILE}\" --fwd-hdr \"${_DRDDS_FWD_HDR}\"${_adapt_cli}\n  DEPENDS ${_deps_cmake}\n  COMMENT \"Generating ROSIDL interfaces (pre-warmed batch)\"\n  VERBATIM\n)\nadd_custom_target(${target}__rosidl_batch_codegen\n  DEPENDS \"${_DRDDS_STAMP_FILE}\"\n)\n"

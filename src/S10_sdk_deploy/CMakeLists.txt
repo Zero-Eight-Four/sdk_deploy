@@ -3,14 +3,14 @@ if(POLICY CMP0087)
   cmake_policy(SET CMP0087 NEW)
 endif()
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_make.cmake" OPTIONAL)
-
 # Configure target platform before project() for cross-compiler settings
 set(BUILD_PLATFORM "x86" CACHE STRING "Target platform (x86 or arm)")
 if(BUILD_PLATFORM STREQUAL "arm")
   set(CMAKE_C_COMPILER "aarch64-linux-gnu-gcc")
   set(CMAKE_CXX_COMPILER "aarch64-linux-gnu-g++")
 endif()
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_make.cmake" OPTIONAL)
 
 project(s10_sdk_deploy LANGUAGES CXX)
 
