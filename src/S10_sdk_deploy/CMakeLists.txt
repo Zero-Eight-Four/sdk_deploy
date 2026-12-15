@@ -43,17 +43,138 @@ if(NOT COMMAND _find_package)
     if(_s10_py3_dedup AND ("${pkg}" STREQUAL "Python3" OR "${pkg}" STREQUAL "PythonInterp")
        AND TARGET Python3::Interpreter AND PYTHONINTERP_FOUND AND PYTHON_EXECUTABLE)
       # Python3::Interpreter already populated upfront.
+    elseif(_s10_py3_dedup AND _${pkg}_CONFIG_INCLUDED AND ${pkg}_FOUND
+           AND NOT "${ARGN}" MATCHES "COMPONENTS|OPTIONAL_COMPONENTS")
+      # Already configured idempotent ROS/ament package in this scope.
     else()
       _find_package(${pkg} ${ARGN})
     endif()
   endmacro()
 endif()
 
-# 查找轻量化 C 运行时依赖（替代重型 rclcpp 模板头文件；rcutils/rmw/rosidl_runtime_c 由 rcl 传递导出）
+# 查找轻量化 C 运行时依赖（优先直接定位 C99 头/库跳过 200+ 次冗余传递 find_package，缺失时自动回退标准 find_package）
 find_package(ament_cmake REQUIRED)
-find_package(rcl REQUIRED)
-find_package(std_msgs REQUIRED)
-find_package(drdds REQUIRED)
+
+set(_s10_ros_prefixes "")
+foreach(_p ${CMAKE_PREFIX_PATH})
+  if(_p)
+    list(APPEND _s10_ros_prefixes "${_p}")
+  endif()
+endforeach()
+foreach(_ev CMAKE_PREFIX_PATH AMENT_PREFIX_PATH)
+  if(DEFINED ENV{${_ev}} AND NOT "$ENV{${_ev}}" STREQUAL "")
+    string(REPLACE ":" ";" _ev_list "$ENV{${_ev}}")
+    foreach(_p ${_ev_list})
+      if(_p)
+        list(APPEND _s10_ros_prefixes "${_p}")
+      endif()
+    endforeach()
+  endif()
+endforeach()
+list(REMOVE_DUPLICATES _s10_ros_prefixes)
+
+set(_s10_inc_hints "")
+set(_s10_lib_hints "")
+foreach(_p ${_s10_ros_prefixes})
+  list(APPEND _s10_inc_hints "${_p}/include")
+  list(APPEND _s10_lib_hints "${_p}/lib")
+endforeach()
+
+set(_s10_ros_fast_ok TRUE)
+set(_s10_ros_inc_dirs "")
+set(_s10_ros_libs "")
+
+set(_s10_req_headers
+  "rcl:rcl/rcl.h"
+  "rcutils:rcutils/allocator.h"
+  "rmw:rmw/rmw.h"
+  "rosidl_runtime_c:rosidl_runtime_c/message_type_support_struct.h"
+  "rosidl_typesupport_interface:rosidl_typesupport_interface/macros.h"
+  "std_msgs:std_msgs/msg/string.h"
+  "builtin_interfaces:builtin_interfaces/msg/time.h"
+  "geometry_msgs:geometry_msgs/msg/pose.h"
+  "sensor_msgs:sensor_msgs/msg/imu.h"
+  "rcl_interfaces:rcl_interfaces/msg/parameter.h"
+  "rcl_yaml_param_parser:rcl_yaml_param_parser/types.h"
+  "drdds:drdds/msg/joints_data_cmd.h"
+)
+foreach(_pair ${_s10_req_headers})
+  string(REPLACE ":" ";" _parts "${_pair}")
+  list(GET _parts 0 _pkg)
+  list(GET _parts 1 _hdr)
+  unset(_s10_h_${_pkg} CACHE)
+  find_path(_s10_h_${_pkg} NAMES "${_hdr}" HINTS ${_s10_inc_hints} PATH_SUFFIXES "${_pkg}" NO_DEFAULT_PATH)
+  if(NOT _s10_h_${_pkg})
+    find_path(_s10_h_${_pkg} NAMES "${_hdr}" PATH_SUFFIXES "${_pkg}")
+  endif()
+  if(_s10_h_${_pkg})
+    list(APPEND _s10_ros_inc_dirs "${_s10_h_${_pkg}}")
+  else()
+    set(_s10_ros_fast_ok FALSE)
+    break()
+  endif()
+endforeach()
+
+if(_s10_ros_fast_ok)
+  set(_s10_opt_headers
+    "type_description_interfaces:type_description_interfaces/msg/type_description.h"
+    "service_msgs:service_msgs/msg/service_event_info.h"
+    "rosidl_dynamic_typesupport:rosidl_dynamic_typesupport/types.h"
+    "rcl_logging_interface:rcl_logging_interface/rcl_logging_interface.h"
+  )
+  foreach(_pair ${_s10_opt_headers})
+    string(REPLACE ":" ";" _parts "${_pair}")
+    list(GET _parts 0 _pkg)
+    list(GET _parts 1 _hdr)
+    unset(_s10_h_${_pkg} CACHE)
+    find_path(_s10_h_${_pkg} NAMES "${_hdr}" HINTS ${_s10_inc_hints} PATH_SUFFIXES "${_pkg}" NO_DEFAULT_PATH)
+    if(_s10_h_${_pkg})
+      list(APPEND _s10_ros_inc_dirs "${_s10_h_${_pkg}}")
+    endif()
+  endforeach()
+
+  set(_s10_req_libs
+    rcl
+    rcutils
+    rmw
+    rosidl_runtime_c
+    std_msgs__rosidl_generator_c
+    std_msgs__rosidl_typesupport_c
+    drdds__rosidl_generator_c
+    drdds__rosidl_typesupport_c
+  )
+  foreach(_lib ${_s10_req_libs})
+    unset(_s10_l_${_lib} CACHE)
+    find_library(_s10_l_${_lib} NAMES "${_lib}" HINTS ${_s10_lib_hints} NO_DEFAULT_PATH)
+    if(NOT _s10_l_${_lib})
+      find_library(_s10_l_${_lib} NAMES "${_lib}")
+    endif()
+    if(_s10_l_${_lib})
+      list(APPEND _s10_ros_libs "${_s10_l_${_lib}}")
+    else()
+      set(_s10_ros_fast_ok FALSE)
+      break()
+    endif()
+  endforeach()
+endif()
+
+if(_s10_ros_fast_ok)
+  list(REMOVE_DUPLICATES _s10_ros_inc_dirs)
+else()
+  find_package(rcl REQUIRED)
+  find_package(std_msgs REQUIRED)
+  find_package(drdds REQUIRED)
+  set(_s10_ros_libs
+    rcl::rcl
+    rcutils::rcutils
+    rmw::rmw
+    rosidl_runtime_c::rosidl_runtime_c
+    std_msgs::std_msgs__rosidl_generator_c
+    std_msgs::std_msgs__rosidl_typesupport_c
+    drdds::drdds__rosidl_generator_c
+    drdds::drdds__rosidl_typesupport_c
+  )
+endif()
 
 set(THIRD_PARTY ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
@@ -122,6 +243,9 @@ set(S10_RL_DEPLOY_SOURCES
 
 add_executable(rl_deploy ${S10_RL_DEPLOY_SOURCES})
 target_compile_definitions(rl_deploy PRIVATE S10_MATH_EXTERN_TEMPLATE)
+if(_s10_ros_fast_ok AND _s10_ros_inc_dirs)
+  target_include_directories(rl_deploy SYSTEM PRIVATE ${_s10_ros_inc_dirs})
+endif()
 
 if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18.0")
   set_target_properties(rl_deploy PROPERTIES
@@ -137,8 +261,8 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18.0")
     set_source_files_properties(interface/user_command/dds_command_interface.cpp interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/rcl_runtime.cpp PROPERTIES UNITY_GROUP "g5")
     set_source_files_properties(include/utils/safe_controller.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g6")
   else()
-    set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/standup_state.cpp include/utils/safe_controller.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/liedown_state.cpp interface/user_command/keyboard_interface.cpp PROPERTIES UNITY_GROUP "g0")
-    set_source_files_properties(interface/user_command/gamepad_interface.cpp include/utils/mini_json.cpp PROPERTIES UNITY_GROUP "g1")
+    set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp include/utils/mini_json.cpp PROPERTIES UNITY_GROUP "g0")
+    set_source_files_properties(interface/user_command/gamepad_interface.cpp interface/user_command/keyboard_interface.cpp include/utils/safe_controller.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g1")
     set_source_files_properties(interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp state_machine/quadruped_wheel/rl_control_state.cpp run_policy/s10_policy_runner.cpp PROPERTIES UNITY_GROUP "g2")
     set_source_files_properties(interface/user_command/dds_command_interface.cpp interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/rcl_runtime.cpp PROPERTIES UNITY_GROUP "g3")
   endif()
@@ -167,14 +291,7 @@ set_target_properties(onnxruntime PROPERTIES
 )
 
 target_link_libraries(rl_deploy
-  rcl::rcl
-  rcutils::rcutils
-  rmw::rmw
-  rosidl_runtime_c::rosidl_runtime_c
-  std_msgs::std_msgs__rosidl_generator_c
-  std_msgs::std_msgs__rosidl_typesupport_c
-  drdds::drdds__rosidl_generator_c
-  drdds::drdds__rosidl_typesupport_c
+  ${_s10_ros_libs}
   onnxruntime
   -lpthread
   -lm

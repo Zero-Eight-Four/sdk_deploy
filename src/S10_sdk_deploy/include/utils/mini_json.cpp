@@ -273,6 +273,28 @@ private:
     }
 };
 
+Value::Value() = default;
+Value::~Value() = default;
+Value::Value(const Value&) = default;
+Value::Value(Value&&) noexcept = default;
+Value& Value::operator=(const Value&) = default;
+Value& Value::operator=(Value&&) noexcept = default;
+
+Value::Value(const char* s) : kind_(Kind::String), str_val_(s ? s : "") {}
+Value::Value(std::string s) : kind_(Kind::String), str_val_(std::move(s)) {}
+
+Value Value::array() {
+    Value v;
+    v.kind_ = Kind::Array;
+    return v;
+}
+
+Value Value::object() {
+    Value v;
+    v.kind_ = Kind::Object;
+    return v;
+}
+
 Value Value::parse(const char* buf, size_t len) {
     if (!buf || len == 0) throw std::runtime_error("empty JSON input");
     Parser p(buf, len);
@@ -281,6 +303,14 @@ Value Value::parse(const char* buf, size_t len) {
 
 bool Value::contains(const std::string& key) const {
     if (kind_ != Kind::Object) return false;
+    for (const auto& kv : obj_val_) {
+        if (kv.first == key) return true;
+    }
+    return false;
+}
+
+bool Value::contains(const char* key) const {
+    if (kind_ != Kind::Object || !key) return false;
     for (const auto& kv : obj_val_) {
         if (kv.first == key) return true;
     }
@@ -308,6 +338,26 @@ Value& Value::operator[](const std::string& key) {
         if (kv.first == key) return kv.second;
     }
     obj_val_.emplace_back(key, Value());
+    return obj_val_.back().second;
+}
+
+const Value& Value::operator[](const char* key) const {
+    if (kind_ != Kind::Object) throw std::runtime_error("JSON value is not an object");
+    const char* k = key ? key : "";
+    for (const auto& kv : obj_val_) {
+        if (kv.first == k) return kv.second;
+    }
+    throw std::runtime_error(std::string("JSON key not found: ") + k);
+}
+
+Value& Value::operator[](const char* key) {
+    if (kind_ == Kind::Null) kind_ = Kind::Object;
+    if (kind_ != Kind::Object) throw std::runtime_error("JSON value is not an object");
+    const char* k = key ? key : "";
+    for (auto& kv : obj_val_) {
+        if (kv.first == k) return kv.second;
+    }
+    obj_val_.emplace_back(std::string(k), Value());
     return obj_val_.back().second;
 }
 

@@ -14,26 +14,23 @@ public:
     using ArrayType = std::vector<Value>;
     using ObjectType = std::vector<std::pair<std::string, Value>>;
 
-    Value() = default;
+    Value();
+    ~Value();
+    Value(const Value&);
+    Value(Value&&) noexcept;
+    Value& operator=(const Value&);
+    Value& operator=(Value&&) noexcept;
+
     Value(std::nullptr_t) : kind_(Kind::Null) {}
     Value(bool b) : kind_(Kind::Bool), bool_val_(b) {}
     Value(int v) : kind_(Kind::Int), int_val_(v) {}
     Value(int64_t v) : kind_(Kind::Int), int_val_(v) {}
     Value(double v) : kind_(Kind::Double), double_val_(v) {}
-    Value(const char* s) : kind_(Kind::String), str_val_(s ? s : "") {}
-    Value(std::string s) : kind_(Kind::String), str_val_(std::move(s)) {}
+    Value(const char* s);
+    Value(std::string s);
 
-    static Value array() {
-        Value v;
-        v.kind_ = Kind::Array;
-        return v;
-    }
-
-    static Value object() {
-        Value v;
-        v.kind_ = Kind::Object;
-        return v;
-    }
+    static Value array();
+    static Value object();
 
     static Value parse(const char* buf, size_t len);
     static Value parse(const std::string& s) { return parse(s.data(), s.size()); }
@@ -48,12 +45,13 @@ public:
     bool is_object() const { return kind_ == Kind::Object; }
 
     bool contains(const std::string& key) const;
+    bool contains(const char* key) const;
     size_t size() const;
 
     const Value& operator[](const std::string& key) const;
     Value& operator[](const std::string& key);
-    Value& operator[](const char* key) { return operator[](std::string(key)); }
-    const Value& operator[](const char* key) const { return operator[](std::string(key)); }
+    Value& operator[](const char* key);
+    const Value& operator[](const char* key) const;
     const Value& operator[](size_t idx) const;
     const Value& operator[](int idx) const { return operator[](static_cast<size_t>(idx)); }
     Value& operator[](size_t idx);

@@ -48,11 +48,21 @@ macro(drdds_find_python_once)
         "        lib_path = p"
         "        break"
         "np_inc = ''"
-        "try:"
-        "    import numpy"
-        "    np_inc = numpy.get_include() or ''"
-        "except Exception:"
-        "    pass"
+        "for _base in [sysconfig.get_path('platlib') or '', sysconfig.get_path('purelib') or ''] + list(sys.path):"
+        "    if _base and os.path.isdir(_base):"
+        "        for _sub in ('numpy/_core/include', 'numpy/core/include'):"
+        "            _cand = os.path.join(_base, _sub)"
+        "            if os.path.exists(os.path.join(_cand, 'numpy', 'numpyconfig.h')):"
+        "                np_inc = _cand"
+        "                break"
+        "    if np_inc:"
+        "        break"
+        "if not np_inc:"
+        "    try:"
+        "        import numpy"
+        "        np_inc = numpy.get_include() or ''"
+        "    except Exception:"
+        "        pass"
         "prefix = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else '/usr/local'"
         "print(f'EXE={sys.executable}')"
         "print(f'VER={v.major}.{v.minor}.{v.micro}')"
@@ -250,6 +260,9 @@ macro(drdds_find_python_once)
       elseif(_drdds_py3_dedup AND "${pkg}" STREQUAL "PythonLibs"
              AND PYTHONLIBS_FOUND AND PYTHON_LIBRARIES)
         # PythonLibs already populated upfront.
+      elseif(_drdds_py3_dedup AND _${pkg}_CONFIG_INCLUDED AND ${pkg}_FOUND
+             AND NOT "${ARGN}" MATCHES "COMPONENTS|OPTIONAL_COMPONENTS")
+        # Already configured idempotent ROS/ament package in this scope.
       else()
         _find_package(${pkg} ${ARGN})
       endif()
@@ -261,16 +274,14 @@ endmacro()
 # after ament_cmake / rosidl_cmake are loaded.
 macro(drdds_install_fast_rosidl_macros)
   if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.20.0")
-    function(normalize_path var path)
-      list(LENGTH path length)
-      if(NOT length EQUAL 1)
+    macro(normalize_path var path)
+      set(_drdds_np_in "${path}")
+      if("${_drdds_np_in}" STREQUAL "" OR "${_drdds_np_in}" MATCHES ";")
         message(FATAL_ERROR "normalize_path() the path '${path}' must neither be empty nor contain semicolons")
       endif()
-      cmake_path(SET _np "${path}")
-      cmake_path(NORMAL_PATH _np OUTPUT_VARIABLE _normalized)
-      # Match ament normalize_path when collapsing trailing slash edge cases
-      set(${var} "${_normalized}" PARENT_SCOPE)
-    endfunction()
+      cmake_path(SET _drdds_np_tmp "${_drdds_np_in}")
+      cmake_path(NORMAL_PATH _drdds_np_tmp OUTPUT_VARIABLE ${var})
+    endmacro()
   endif()
 
   function(string_camel_case_to_lower_case_underscore str var)

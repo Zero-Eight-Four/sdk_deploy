@@ -59,21 +59,28 @@ def _load_manifest(path: str) -> list[dict]:
                 "args_file": args_file,
                 "cwd": cwd,
                 "wave": wave,
+                "needs_wave1": False,
             })
     return jobs
 
 
 def _collect_idl_paths(jobs: list[dict]) -> tuple[list[tuple[str, str]], set[str]]:
-    """Return unique (base_path, rel_path) package idl_tuples and input paths."""
+    """Return unique (base_path, rel_path) package idl_tuples, input paths, and mark Wave 1 deps."""
     seen_real: dict[str, tuple[str, str]] = {}
     input_files: set[str] = set()
     for job in jobs:
         af = job.get("args_file")
         if not af or not os.path.exists(af):
+            if job["wave"] == 2 and "--type-description-tuples" in job["cli_args"]:
+                job["needs_wave1"] = True
             continue
         input_files.add(af)
         with open(af, "r", encoding="utf-8") as fh:
             data = json.load(fh)
+        if job["wave"] == 2:
+            job["needs_wave1"] = bool(data.get("type_description_tuples")) or (
+                "--type-description-tuples" in job["cli_args"]
+            )
         for item in data.get("idl_tuples", []):
             if ":" in item:
                 base, rel = item.rsplit(":", 1)
@@ -321,30 +328,55 @@ def _wait_pids(pids: dict[int, str]) -> None:
             raise RuntimeError(f"ROSIDL job {name} failed with exit code {rc}")
 
 
-def _run_wave_parallel(jobs: list[dict], max_workers: int) -> None:
-    if not jobs:
+def _run_jobs_dag(wave1: list[dict], wave2: list[dict], max_workers: int) -> None:
+    """Overlap Wave 1 with independent Wave 2 jobs; unblock dependent Wave 2 jobs once Wave 1 finishes."""
+    if not wave1 and not wave2:
         return
     priority = {
-        "rosidl_generator_py": 0,
-        "rosidl_generator_c": 1,
-        "rosidl_typesupport_fastrtps_c": 2,
-        "rosidl_typesupport_fastrtps_cpp": 3,
-        "rosidl_generator_cpp": 4,
-        "rosidl_typesupport_introspection_c": 5,
-        "rosidl_typesupport_introspection_cpp": 6,
+        "rosidl_generator_type_description": 0,
+        "rosidl_generator_py": 1,
+        "rosidl_generator_c": 2,
+        "rosidl_typesupport_fastrtps_c": 3,
+        "rosidl_typesupport_fastrtps_cpp": 4,
+        "rosidl_generator_cpp": 5,
+        "rosidl_typesupport_introspection_c": 6,
+        "rosidl_typesupport_introspection_cpp": 7,
     }
-    ordered = sorted(jobs, key=lambda j: (priority.get(j["name"], 20), j["name"]))
-    running: dict[int, str] = {}
-    for job in ordered:
-        while len(running) >= max_workers:
-            pid, status = os.waitpid(-1, 0)
-            name = running.pop(pid, "unknown")
-            if os.WIFSIGNALED(status) or os.WEXITSTATUS(status) != 0:
-                _wait_pids(running)
-                raise RuntimeError(f"ROSIDL job {name} failed (status={status})")
-        pid = _run_job_in_child(job)
-        running[pid] = job["name"]
-    _wait_pids(running)
+    key_fn = lambda j: (priority.get(j["name"], 20), j["name"])
+    ready: list[dict] = sorted(
+        list(wave1) + [j for j in wave2 if not j.get("needs_wave1")],
+        key=key_fn,
+    )
+    blocked: list[dict] = sorted(
+        [j for j in wave2 if j.get("needs_wave1")],
+        key=key_fn,
+    )
+    if not wave1:
+        ready.extend(blocked)
+        ready.sort(key=key_fn)
+        blocked.clear()
+
+    wave1_remaining = len(wave1)
+    running: dict[int, tuple[str, int]] = {}
+
+    while ready or running:
+        while ready and len(running) < max_workers:
+            job = ready.pop(0)
+            pid = _run_job_in_child(job)
+            running[pid] = (job["name"], job["wave"])
+        if not running:
+            break
+        pid, status = os.waitpid(-1, 0)
+        name, wv = running.pop(pid, ("unknown", 0))
+        if os.WIFSIGNALED(status) or os.WEXITSTATUS(status) != 0:
+            _wait_pids({p: n for p, (n, _) in running.items()})
+            raise RuntimeError(f"ROSIDL job {name} failed (status={status})")
+        if wv == 1:
+            wave1_remaining -= 1
+            if wave1_remaining == 0 and blocked:
+                ready.extend(blocked)
+                ready.sort(key=key_fn)
+                blocked.clear()
 
 
 def _generate_introspection_cpp_fwd(build_dir: str, out_path: str) -> None:
@@ -491,8 +523,7 @@ def main() -> int:
 
     _install_idl_cache_and_prewarm(idl_entries, max_workers=max(avail_cpus, 1))
 
-    _run_wave_parallel(wave1, 1)
-    _run_wave_parallel(wave2, max_workers)
+    _run_jobs_dag(wave1, wave2, max_workers)
 
     build_dir = os.path.dirname(os.path.abspath(args.manifest))
     _make_description_c_unity_safe(build_dir)

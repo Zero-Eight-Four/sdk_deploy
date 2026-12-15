@@ -10,8 +10,11 @@
  */
 #pragma once
 
-#include "common_types.h"
-#include "custom_types.h"
+#include "s10_math.hpp"
+#include "robot_enums.h"
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 
 using namespace types;
 
@@ -43,22 +46,22 @@ public:
     /**
      * @brief one leg joint PD gain
      */
-    Vec3f swing_leg_kp_, swing_leg_kd_;
+    s10_math::Vec3f swing_leg_kp_, swing_leg_kd_;
 
     /**
      * @brief joint position limitation
      */
-    Vec3f fl_joint_lower_, fl_joint_upper_;
+    s10_math::Vec3f fl_joint_lower_, fl_joint_upper_;
 
     /**
      * @brief joint velocity limitation
      */
-    Vec3f joint_vel_limit_;
+    s10_math::Vec3f joint_vel_limit_;
 
     /**
      * @brief joint torque limitation
      */
-    Vec3f torque_limit_;
+    s10_math::Vec3f torque_limit_;
     
     /**
      * @brief stand up duration
@@ -84,6 +87,6 @@ public:
      * @brief policy path
      */
     std::string common_policy_path_;
-    Vec3f common_policy_p_gain_, common_policy_d_gain_;
+    s10_math::Vec3f common_policy_p_gain_, common_policy_d_gain_;
 };
 

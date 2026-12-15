@@ -431,8 +431,6 @@ struct MatX {
     MatRowProxy<T> row(int r) { return MatRowProxy<T>{this, r}; }
 };
 
-#if !defined(S10_MATH_EXTERN_TEMPLATE) || defined(S10_MATH_IMPLEMENTATION)
-
 template <typename T>
 VecX<T> Vec4<T>::replicate(int row_factor, int col_factor) const {
     (void)col_factor;
@@ -828,25 +826,15 @@ void MatX<T>::setZero(int r, int c) {
     setZero();
 }
 
-#endif
-
 #if defined(S10_MATH_EXTERN_TEMPLATE) && !defined(S10_MATH_IMPLEMENTATION)
 extern template struct Vec4<float>;
-extern template struct Vec4<double>;
 extern template struct VecSegment<float>;
-extern template struct VecSegment<double>;
 extern template struct ConstVecSegment<float>;
-extern template struct ConstVecSegment<double>;
 extern template struct VecX<float>;
-extern template struct VecX<double>;
 extern template struct Mat3<float>;
-extern template struct Mat3<double>;
 extern template struct MatColProxy<float>;
-extern template struct MatColProxy<double>;
 extern template struct MatRowProxy<float>;
-extern template struct MatRowProxy<double>;
 extern template struct MatX<float>;
-extern template struct MatX<double>;
 #endif
 
 using Vec3f = Vec3<float>;
