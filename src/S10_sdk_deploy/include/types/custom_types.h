@@ -2,6 +2,8 @@
 
 #include "common_types.h"
 #include "robot_enums.h"
+#include <climits>
+#include <unistd.h>
 
 namespace types{
     inline std::string GetAbsPath(){

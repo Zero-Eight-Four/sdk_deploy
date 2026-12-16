@@ -10,6 +10,7 @@
  */
 #pragma once
 #include "common_types.h"
+#include <cstdio>
 #include <cstring>
 
 class MotionStateFeedback

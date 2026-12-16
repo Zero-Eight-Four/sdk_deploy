@@ -25,14 +25,13 @@ QwStateMachine::~QwStateMachine() = default;
 
 void QwStateMachine::Start() {
     if (remote_cmd_type_ == RemoteCommandType::kKeyBoard) {
-        uc_ptr_ = std::make_shared<KeyboardInterface>(robot_name_);
+        uc_ptr_.reset(new KeyboardInterface(robot_name_));
     } else if (remote_cmd_type_ == RemoteCommandType::kGamepad) {
-        auto gp_ptr = std::make_shared<GamepadInterface>(robot_name_);
-        udp_server_ = std::make_shared<UdpServer>(gp_ptr.get());
+        auto gp_ptr = std::shared_ptr<GamepadInterface>(new GamepadInterface(robot_name_));
+        udp_server_.reset(new UdpServer(gp_ptr.get()));
         uc_ptr_ = gp_ptr;
     } else if (remote_cmd_type_ == RemoteCommandType::kDDS) {
-        auto dds_ptr = std::make_shared<DdsCommandInterface>(robot_name_);
-        uc_ptr_ = dds_ptr;
+        uc_ptr_.reset(new DdsCommandInterface(robot_name_));
     } else {
         std::fprintf(stderr, "error user command interface! \n");
         std::exit(0);
@@ -40,8 +39,8 @@ void QwStateMachine::Start() {
     uc_ptr_->SetMotionStateFeedback(&StateBase::msfb_);
 
     if (robot_name_ == RobotName::S10) {
-        ri_ptr_ = std::make_shared<S10Interface>("S10");
-        cp_ptr_ = std::make_shared<ControlParameters>(robot_name_);
+        ri_ptr_.reset(new S10Interface("S10"));
+        cp_ptr_.reset(new ControlParameters(robot_name_));
     }
 
     // DDS 模式需要共享 ROS 2 节点
@@ -52,20 +51,20 @@ void QwStateMachine::Start() {
         }
     }
 
-    std::shared_ptr<ControllerData> data_ptr = std::make_shared<ControllerData>();
+    std::shared_ptr<ControllerData> data_ptr(new ControllerData());
     data_ptr->ri_ptr = ri_ptr_;
     data_ptr->uc_ptr = uc_ptr_;
     data_ptr->cp_ptr = cp_ptr_;
 
-    sc_ptr_ = std::make_shared<SafeController>(QuadrupedWheel, "");
+    sc_ptr_.reset(new SafeController(QuadrupedWheel, ""));
     sc_ptr_->SetRobotDataSource(ri_ptr_);
     sc_ptr_->SetUserCommandDataSource(uc_ptr_);
 
-    idle_controller_ = std::make_shared<IdleState>(robot_name_, "idle_state", data_ptr);
-    standup_controller_ = std::make_shared<StandUpState>(robot_name_, "standup_state", data_ptr);
-    rl_controller_ = std::make_shared<RLControlState>(robot_name_, "rl_control", data_ptr);
-    joint_damping_controller_ = std::make_shared<JointDampingState>(robot_name_, "joint_damping", data_ptr);
-    liedown_controller_ = std::make_shared<LieDownState>(robot_name_, "liedown_state", data_ptr);
+    idle_controller_.reset(new IdleState(robot_name_, "idle_state", data_ptr));
+    standup_controller_.reset(new StandUpState(robot_name_, "standup_state", data_ptr));
+    rl_controller_.reset(new RLControlState(robot_name_, "rl_control", data_ptr));
+    joint_damping_controller_.reset(new JointDampingState(robot_name_, "joint_damping", data_ptr));
+    liedown_controller_.reset(new LieDownState(robot_name_, "liedown_state", data_ptr));
 
     current_controller_ = idle_controller_;
     current_state_name_ = kIdle;

@@ -5,14 +5,9 @@
 #if !defined(__GNUC__) && !defined(__clang__)
 #include <cmath>
 #endif
-#include <climits>
 #include <cstdint>
-#include <cstdio>
-#include <cstring>
-#include <memory>
 #include <string>
 #include <unistd.h>
-#include <vector>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846

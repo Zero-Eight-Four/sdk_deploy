@@ -12,6 +12,7 @@
 
 #include "common_types.h"
 #include <atomic>
+#include <vector>
 #include "rcl_runtime.hpp"
 using namespace types;
 

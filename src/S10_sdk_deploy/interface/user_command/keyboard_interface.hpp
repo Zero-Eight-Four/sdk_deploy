@@ -5,6 +5,7 @@
 #include "custom_types.h"
 #include "posix_compat.hpp"
 #include <atomic>
+#include <memory>
 
 class KeyboardInterface : public interface::UserCommandInterface {
 private:

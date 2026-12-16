@@ -14,7 +14,9 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import keyword
 import os
+import pathlib
 import pickle
 import re
 import runpy
@@ -100,6 +102,230 @@ def _collect_idl_paths(jobs: list[dict]) -> tuple[list[tuple[str, str]], set[str
     return list(seen_real.values()), input_files
 
 
+class _FastTextToken:
+    __slots__ = ("text",)
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def run(self, interpreter, locals) -> None:
+        interpreter.streams.top().write(self.text)
+
+
+def _optimize_tokens(tokens, em_mod) -> tuple[object, ...]:
+    null_cls = em_mod.NullToken
+    lit_cls = em_mod.LiteralToken
+    esc_cls = em_mod.EscapeToken
+    noop_cls = (em_mod.CommentToken, em_mod.WhitespaceToken)
+    ctrl_cls = em_mod.ControlToken
+
+    out: list[object] = []
+    text_parts: list[str] = []
+
+    def _flush_text() -> None:
+        if text_parts:
+            merged = text_parts[0] if len(text_parts) == 1 else "".join(text_parts)
+            text_parts.clear()
+            if merged:
+                out.append(_FastTextToken(merged))
+
+    for tok in tokens:
+        t = type(tok)
+        if t is null_cls:
+            text_parts.append(tok.data)
+            continue
+        if t is lit_cls:
+            text_parts.append(tok.first)
+            continue
+        if t is esc_cls:
+            text_parts.append(tok.code)
+            continue
+        if t in noop_cls:
+            continue
+        _flush_text()
+        if t is ctrl_cls and getattr(tok, "kind", None) == "primary":
+            ctype = tok.type
+            if ctype == "if":
+                try:
+                    info = tok.build(["elif", "else"])
+                    else_toks = info.pop()[1] if info[-1][0].type == "else" else None
+                    if info and all(sec.type in ("if", "elif") for sec, _ in info):
+                        tok._fast_branches = tuple(
+                            (sec.rest, _optimize_tokens(sub, em_mod)) for sec, sub in info
+                        )
+                        tok._fast_else = _optimize_tokens(else_toks, em_mod) if else_toks else ()
+                        tok._fast_kind = "if"
+                except Exception:
+                    pass
+            elif ctype == "for":
+                try:
+                    sides = tok.IN_RE.split(tok.rest, 1)
+                    if len(sides) == 2:
+                        info = tok.build(["else"])
+                        else_toks = info.pop()[1] if info[-1][0].type == "else" else None
+                        if len(info) == 1:
+                            lhs = sides[0]
+                            ident = lhs.strip()
+                            tok._fast_simple_var = (
+                                ident
+                                if (ident.isidentifier() and not keyword.iskeyword(ident))
+                                else None
+                            )
+                            tok._fast_lhs = lhs
+                            tok._fast_seq = sides[1]
+                            tok._fast_body = _optimize_tokens(info[0][1], em_mod)
+                            tok._fast_else = _optimize_tokens(else_toks, em_mod) if else_toks else ()
+                            tok._fast_kind = "for"
+                except Exception:
+                    pass
+            elif ctype == "while":
+                try:
+                    info = tok.build(["else"])
+                    else_toks = info.pop()[1] if info[-1][0].type == "else" else None
+                    if len(info) == 1:
+                        tok._fast_test = tok.rest
+                        tok._fast_body = _optimize_tokens(info[0][1], em_mod)
+                        tok._fast_else = _optimize_tokens(else_toks, em_mod) if else_toks else ()
+                        tok._fast_kind = "while"
+                except Exception:
+                    pass
+        out.append(tok)
+    _flush_text()
+    return tuple(out)
+
+
+def _patch_rosidl_template_mod(mod, em_mod) -> None:
+    if getattr(mod, "_drdds_tpl_patched", False) or getattr(mod, "em_has_configuration", False):
+        return
+    if not (
+        hasattr(mod, "get_template_path")
+        and hasattr(mod, "expand_template")
+        and hasattr(mod, "_expand_template")
+        and hasattr(mod, "_add_helper_functions")
+    ):
+        return
+
+    from io import StringIO
+
+    path_cache: dict[tuple[tuple[pathlib.Path, ...], str], pathlib.Path] = {}
+    tpl_text_cache: dict[pathlib.Path, str] = {}
+    known_dirs: set[str] = set()
+    em_options = {em_mod.BUFFERED_OPT: True, em_mod.RAW_OPT: True}
+    orig_get_template_path = mod.get_template_path
+
+    def _fast_get_template_path(template_name):
+        key = (tuple(mod.template_prefix_path), str(template_name))
+        res = path_cache.get(key)
+        if res is None:
+            res = orig_get_template_path(template_name)
+            path_cache[key] = res
+        return res
+
+    def _read_tpl_text(template_path: pathlib.Path) -> str:
+        txt = tpl_text_cache.get(template_path)
+        if txt is None:
+            with template_path.open("r") as h:
+                txt = h.read()
+            tpl_text_cache[template_path] = txt
+        return txt
+
+    def _fast_expand_template(
+        template_name, data, output_file, minimum_timestamp=None,
+        template_basepath=None, post_process_callback=None,
+    ):
+        if template_basepath is None:
+            template_name = pathlib.Path(template_name)
+            template_basepath = template_name.parent
+            template_name = template_name.name
+
+        mod.template_prefix_path.append(template_basepath)
+        output = StringIO()
+        interp = em_mod.Interpreter(output=output, options=dict(em_options))
+        mod.interpreter = interp
+
+        data = dict(data)
+        mod._add_helper_functions(data)
+        data["TEMPLATE"] = _fast_nested_expand_template
+
+        try:
+            template_path = _fast_get_template_path(template_name)
+            if interp.hooks:
+                with template_path.open("r") as h:
+                    template_content = h.read()
+                    interp.invoke("beforeFile", name=template_name, file=h, locals=data)
+            else:
+                template_content = _read_tpl_text(template_path)
+            interp.string(template_content, template_path, locals=data)
+            if interp.hooks:
+                interp.invoke("afterFile")
+        except Exception as e:
+            if os.path.exists(output_file):
+                os.remove(output_file)
+            print(
+                f"{e.__class__.__name__} when expanding '{template_name}' into '{output_file}': {e}",
+                file=sys.stderr,
+            )
+            raise
+        finally:
+            mod.template_prefix_path.pop()
+
+        content = output.getvalue()
+        interp.shutdown()
+
+        if post_process_callback:
+            content = post_process_callback(content)
+
+        if os.path.exists(output_file):
+            timestamp = os.path.getmtime(output_file)
+            if minimum_timestamp is None or timestamp > minimum_timestamp:
+                with open(output_file, "r", encoding="utf-8") as h:
+                    if h.read() == content:
+                        return
+        else:
+            parent = os.path.dirname(output_file)
+            if parent and parent not in known_dirs:
+                try:
+                    os.makedirs(parent)
+                except FileExistsError:
+                    pass
+                known_dirs.add(parent)
+
+        try:
+            with open(output_file, "w", encoding="utf-8") as h:
+                h.write(content)
+        except FileNotFoundError:
+            parent = os.path.dirname(output_file)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+                known_dirs.add(parent)
+            with open(output_file, "w", encoding="utf-8") as h:
+                h.write(content)
+
+    def _fast_nested_expand_template(template_name, **kwargs):
+        interp = mod.interpreter
+        template_path = _fast_get_template_path(template_name)
+        mod._add_helper_functions(kwargs)
+        kwargs["TEMPLATE"] = _fast_nested_expand_template
+        if interp.hooks:
+            with template_path.open("r") as h:
+                interp.invoke("beforeInclude", name=str(template_path), file=h, locals=kwargs)
+                content = h.read()
+        else:
+            content = _read_tpl_text(template_path)
+        try:
+            interp.string(content, template_path, locals=kwargs)
+        except Exception as e:
+            print(f"{e.__class__.__name__} in template '{template_path}': {e}", file=sys.stderr)
+            raise
+        if interp.hooks:
+            interp.invoke("afterInclude")
+
+    mod.get_template_path = _fast_get_template_path
+    mod.expand_template = _fast_expand_template
+    mod._expand_template = _fast_nested_expand_template
+    mod._drdds_tpl_patched = True
+
+
 def _install_em_cache() -> None:
     try:
         import em
@@ -117,10 +343,16 @@ def _install_em_cache() -> None:
     tok_cache: dict[tuple[str, str], tuple[object, ...]] = {}
     eval_cache: dict[str, object] = {}
     exec_cache: dict[str, object] = {}
+    ident_cache: dict[str, str | None] = {}
+    tokenize_cache: dict[str, object] = {}
 
     orig_parse = em.Interpreter.parse
     orig_eval = em.Interpreter.evaluate
     orig_exec = em.Interpreter.execute
+    orig_ctrl_run = em.ControlToken.run
+    orig_tokenize = em.Interpreter.tokenize
+    ContinueFlow = em.ContinueFlow
+    BreakFlow = em.BreakFlow
 
     def _fast_parse(self, scanner, locals=None):
         if (
@@ -137,7 +369,7 @@ def _install_em_cache() -> None:
                     if tok is None:
                         break
                     buf.append(tok)
-                tokens = tuple(buf)
+                tokens = _optimize_tokens(buf, em)
                 tok_cache[key] = tokens
             else:
                 scanner.pointer = len(scanner.buffer)
@@ -146,6 +378,72 @@ def _install_em_cache() -> None:
             return None
         return orig_parse(self, scanner, locals)
 
+    def _fast_ctrl_run(self, interpreter, locals):
+        fk = getattr(self, "_fast_kind", None)
+        if fk is None or interpreter.hooks:
+            return orig_ctrl_run(self, interpreter, locals)
+        if fk == "if":
+            for cond, subtokens in self._fast_branches:
+                if interpreter.evaluate(cond, locals):
+                    for tok in subtokens:
+                        tok.run(interpreter, locals)
+                    return None
+            else_toks = self._fast_else
+            if else_toks:
+                for tok in else_toks:
+                    tok.run(interpreter, locals)
+            return None
+        if fk == "for":
+            seq = interpreter.evaluate(self._fast_seq, locals)
+            simple_var = self._fast_simple_var
+            lhs = self._fast_lhs
+            body = self._fast_body
+            ran_break = False
+            for element in seq:
+                if simple_var is not None:
+                    if locals is None:
+                        interpreter.globals[simple_var] = element
+                    else:
+                        locals[simple_var] = element
+                else:
+                    interpreter.assign(lhs, element, locals)
+                try:
+                    for tok in body:
+                        tok.run(interpreter, locals)
+                except ContinueFlow:
+                    continue
+                except BreakFlow:
+                    ran_break = True
+                    break
+            if not ran_break:
+                else_toks = self._fast_else
+                if else_toks:
+                    for tok in else_toks:
+                        tok.run(interpreter, locals)
+            return None
+        if fk == "while":
+            test_code = self._fast_test
+            body = self._fast_body
+            at_least_once = False
+            while True:
+                try:
+                    if not interpreter.evaluate(test_code, locals):
+                        break
+                    at_least_once = True
+                    for tok in body:
+                        tok.run(interpreter, locals)
+                except ContinueFlow:
+                    continue
+                except BreakFlow:
+                    break
+            if not at_least_once:
+                else_toks = self._fast_else
+                if else_toks:
+                    for tok in else_toks:
+                        tok.run(interpreter, locals)
+            return None
+        return orig_ctrl_run(self, interpreter, locals)
+
     def _fast_eval(self, expression, locals=None):
         if expression in ("1", "True"):
             return True
@@ -153,6 +451,16 @@ def _install_em_cache() -> None:
             return False
         if self.hooks:
             return orig_eval(self, expression, locals)
+        ident = ident_cache.get(expression, False)
+        if ident is False:
+            stripped = expression.strip()
+            ident = stripped if (stripped.isidentifier() and not keyword.iskeyword(stripped)) else None
+            ident_cache[expression] = ident
+        if ident is not None:
+            if locals is not None and ident in locals:
+                return locals[ident]
+            if ident in self.globals:
+                return self.globals[ident]
         code = eval_cache.get(expression)
         if code is None:
             try:
@@ -187,9 +495,23 @@ def _install_em_cache() -> None:
         finally:
             self.pop()
 
+    def _fast_tokenize(self, name):
+        res = tokenize_cache.get(name)
+        if res is None:
+            res = orig_tokenize(self, name)
+            tokenize_cache[name] = res
+        return res
+
     em.Interpreter.parse = _fast_parse
     em.Interpreter.evaluate = _fast_eval
     em.Interpreter.execute = _fast_exec
+    em.ControlToken.run = _fast_ctrl_run
+    em.Interpreter.tokenize = _fast_tokenize
+
+    for mod_name in ("rosidl_pycommon", "rosidl_cmake"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None:
+            _patch_rosidl_template_mod(mod, em)
 
 
 _FAST_IDL_TOKEN_RE = re.compile(

@@ -10,6 +10,10 @@
  */
 #pragma once
 
+#include <cstring>
+#include <memory>
+#include <string>
+
 #include "common_types.h"
 #include "custom_types.h"
 #include "robot_interface.h"

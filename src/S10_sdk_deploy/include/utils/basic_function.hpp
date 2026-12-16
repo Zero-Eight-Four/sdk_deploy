@@ -11,6 +11,8 @@
 #pragma once
 #include "common_types.h"
 #include "custom_types.h"
+#include <cstdio>
+#include <ctime>
 
 using namespace types;
 

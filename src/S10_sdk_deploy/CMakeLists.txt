@@ -11,6 +11,13 @@ if(BUILD_PLATFORM STREQUAL "arm")
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_make.cmake" OPTIONAL)
+if(COMMAND s10_reuse_sibling_cxx_abi)
+  s10_reuse_sibling_cxx_abi(_s10_reused_cxx_cmake)
+  if(_s10_reused_cxx_cmake)
+    include("${_s10_reused_cxx_cmake}")
+    unset(_s10_reused_cxx_cmake)
+  endif()
+endif()
 
 project(s10_sdk_deploy LANGUAGES CXX)
 
@@ -280,21 +287,22 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.18.0")
     UNITY_BUILD_MODE GROUP
   )
   if(_s10_jobs GREATER_EQUAL 6)
-    # Ordered heaviest-first (g0..g7) so top heavy TUs claim RK3588 big cores at +0ms
-    set_source_files_properties(include/utils/safe_controller.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g0")
+    # Ordered heaviest-first (g0..g7); colocate safe_controller with s10_interface (g5) and user_command subclasses (g6)
+    set_source_files_properties(state_machine/state_machine_base.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp state_machine/parameters/s10_control_parameters.cpp PROPERTIES UNITY_GROUP "g0")
     set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp PROPERTIES UNITY_GROUP "g1")
     set_source_files_properties(interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp PROPERTIES UNITY_GROUP "g2")
     set_source_files_properties(include/utils/rcl_runtime.cpp interface/user_command/keyboard_interface.cpp PROPERTIES UNITY_GROUP "g3")
     set_source_files_properties(run_policy/s10_policy_runner.cpp state_machine/quadruped_wheel/rl_control_state.cpp PROPERTIES UNITY_GROUP "g4")
-    set_source_files_properties(interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp interface/user_command/dds_command_interface.cpp PROPERTIES UNITY_GROUP "g5")
-    set_source_files_properties(state_machine/parameters/s10_control_parameters.cpp interface/user_command/gamepad_interface.cpp PROPERTIES UNITY_GROUP "g6")
-    set_source_files_properties(include/utils/mini_json.cpp PROPERTIES UNITY_GROUP "g7")
+    set_source_files_properties(interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/safe_controller.cpp PROPERTIES UNITY_GROUP "g5")
+    set_source_files_properties(interface/user_command/gamepad_interface.cpp interface/user_command/dds_command_interface.cpp PROPERTIES UNITY_GROUP "g6")
+    set_source_files_properties(include/utils/mini_json.cpp include/types/s10_math.cpp PROPERTIES UNITY_GROUP "g7")
   else()
-    set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp include/utils/mini_json.cpp PROPERTIES UNITY_GROUP "g0")
-    set_source_files_properties(interface/user_command/gamepad_interface.cpp interface/user_command/keyboard_interface.cpp interface/user_command/dds_command_interface.cpp include/utils/safe_controller.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g1")
-    set_source_files_properties(interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp state_machine/quadruped_wheel/rl_control_state.cpp run_policy/s10_policy_runner.cpp PROPERTIES UNITY_GROUP "g2")
-    # The lightest group can absorb the parameter definitions without a late compile job.
-    set_source_files_properties(interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/rcl_runtime.cpp state_machine/parameters/s10_control_parameters.cpp PROPERTIES UNITY_GROUP "g3")
+    # 4 balanced Unity groups (also used for RK3588 4 A76 big cores): keep <iostream> in g0,
+    # colocate mini_json with gamepad_interface (g1) and safe_controller with s10_interface (g3).
+    set_source_files_properties(main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp state_machine/quadruped_wheel/rl_control_state.cpp PROPERTIES UNITY_GROUP "g0")
+    set_source_files_properties(interface/user_command/gamepad_interface.cpp interface/user_command/keyboard_interface.cpp interface/user_command/dds_command_interface.cpp state_machine/parameters/s10_control_parameters.cpp include/types/s10_math.cpp include/utils/mini_json.cpp PROPERTIES UNITY_GROUP "g1")
+    set_source_files_properties(interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp run_policy/s10_policy_runner.cpp PROPERTIES UNITY_GROUP "g2")
+    set_source_files_properties(interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp include/utils/rcl_runtime.cpp include/utils/safe_controller.cpp PROPERTIES UNITY_GROUP "g3")
   endif()
 else()
   if(_s10_jobs GREATER_EQUAL 6)
@@ -309,12 +317,12 @@ else()
 endif()
 
 set_source_files_properties(
-  include/types/s10_math.cpp
   run_policy/s10_policy_gains.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
 )
 if(CMAKE_VERSION VERSION_LESS "3.18.0")
   set_source_files_properties(
+    include/types/s10_math.cpp
     state_machine/parameters/s10_control_parameters.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
   )
