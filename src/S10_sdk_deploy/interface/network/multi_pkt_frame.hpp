@@ -31,6 +31,18 @@ public:
         uint64_t lastTime{0};
     };
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+    MultiPktFrame();
+    ~MultiPktFrame();
+
+    bool dealMultiPacket(types::frameInfo_t& frameInfo, std::shared_ptr<char> data);
+    std::shared_ptr<char> assembleAndProcessFrame(int frame_id);
+    void clearFrameBuffer(int frame_id);
+
+private:
+    bool checkFrameComplete(int frame_id);
+    void clearBuffer();
+#else
     MultiPktFrame() {
         mClearBufferThread_ = std::make_unique<std::thread>(&MultiPktFrame::clearBuffer, this);
     }
@@ -43,7 +55,8 @@ public:
     /**
      * @brief 处理一个分包，返回 true 表示该帧已完整
      */
-    bool dealMultiPacket(frameInfo_t& frameInfo, std::shared_ptr<char> data) {
+    bool dealMultiPacket(types::frameInfo_t& frameInfo, std::shared_ptr<char> data) {
+        using namespace types;
         int recvFrameId = frameInfo.frameId;
         int recvPacketId = frameInfo.packetId;
         size_t packet_data_len = frameInfo.packetLen - kHeaderSize;
@@ -172,6 +185,7 @@ private:
             }
         }
     }
+#endif
 
     std::unique_ptr<std::thread> mClearBufferThread_;
     std::unordered_map<int, FrameBuffer> mRecvBufferMap_;

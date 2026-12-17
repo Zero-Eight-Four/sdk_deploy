@@ -10,11 +10,16 @@
  */
 #pragma once
 #include "state_base.h"
+#if !defined(S10_SDK_INTERNAL_BUILD)
 #include "policy_runner_base.hpp"
 #include "s10_policy_runner.hpp"
+#include "json.hpp"
+#else
+class PolicyRunnerBase;
+class S10PolicyRunner;
+#endif
 #include "robot_interface.h"
 #include "user_command_interface.h"
-#include "json.hpp"
 #include "basic_function.hpp"
 
 namespace qw {
@@ -37,6 +42,23 @@ namespace qw {
         Eigen::MatrixXf acc_rot = Eigen::MatrixXf::Zero(20, 3);
         int acc_rot_count = 0;
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+        void UpdateRobotObservation();
+        void PolicyRunner();
+
+    public:
+        RLControlState(const RobotName &robot_name, const std::string &state_name,
+                       std::shared_ptr<ControllerData> data_ptr);
+        ~RLControlState();
+
+        virtual void OnEnter();
+        virtual void OnExit();
+        virtual void Run();
+        virtual bool LoseControlJudge();
+        bool PostureUnsafeCheck();
+        virtual StateName GetNextStateName();
+    };
+#else
         void UpdateRobotObservation() {
             int write_idx = rbs_write_index_.load(std::memory_order_relaxed);
             RobotBasicState& buffer = rbs_[write_idx];
@@ -140,4 +162,5 @@ namespace qw {
             return StateName::kRLControl;
         }
     };
+#endif
 };

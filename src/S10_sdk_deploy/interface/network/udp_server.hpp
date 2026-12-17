@@ -11,21 +11,24 @@
 
 #pragma once
 
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <unistd.h>
-
 #include <atomic>
-#include <cstring>
-#include <functional>
-#include <iomanip>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "common_types.h"
+
+#if !defined(S10_SDK_INTERNAL_BUILD)
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <cstring>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+
 #include "gamepad_interface.hpp"
 #include "multi_pkt_frame.hpp"
 #include "thread_pool.hpp"
@@ -33,12 +36,26 @@
 #define UDP_PORT 30004
 #define IP "0.0.0.0"
 #define UDP_BUFFER_SIZE 1024 * 32
+#endif
 
 class ThreadPool;
 class GamepadInterface;
+class MultiPktFrame;
 
 class UdpServer {
 public:
+#if defined(S10_SDK_INTERNAL_BUILD)
+    UdpServer(GamepadInterface* gp);
+    ~UdpServer();
+
+private:
+    bool Init();
+    void RecvLoop();
+    void dealMultiPacket(int socket, types::frameInfo_t& frameInfo, std::shared_ptr<std::vector<char>> data,
+                         const sockaddr_in& clientAddr);
+    void dataHandle(int socket, std::shared_ptr<std::vector<char>> data, int dataLen, const sockaddr_in& clientAddr);
+    void sendData(int socket, const char* data, int dataLen, const sockaddr_in& clientAddr);
+#else
     UdpServer(GamepadInterface* gp) : mGamepadInterface_(gp) {
         mThreadPool_ = std::make_unique<ThreadPool>(10);
         mPktFrame_ = std::make_unique<MultiPktFrame>();
@@ -105,6 +122,7 @@ private:
     }
 
     void RecvLoop() {
+        using namespace types;
         struct sockaddr_in client_addr;
         socklen_t client_addr_len = sizeof(client_addr);
 
@@ -140,8 +158,9 @@ private:
         }
     }
 
-    void dealMultiPacket(int socket, frameInfo_t& frameInfo, std::shared_ptr<std::vector<char>> data,
+    void dealMultiPacket(int socket, types::frameInfo_t& frameInfo, std::shared_ptr<std::vector<char>> data,
                          const sockaddr_in& clientAddr) {
+        using namespace types;
         auto charData = std::shared_ptr<char>(new char[data->size()], [](char* p) { delete[] p; });
         memcpy(charData.get(), data->data(), data->size());
 
@@ -158,6 +177,7 @@ private:
     }
 
     void dataHandle(int socket, std::shared_ptr<std::vector<char>> data, int dataLen, const sockaddr_in& clientAddr) {
+        using namespace types;
         mThreadPool_->enqueue([=]() {
             FromType from_type;
             bool ret = false;
@@ -215,6 +235,7 @@ private:
             }
         }
     }
+#endif
 
 private:
     int mFd = -1;

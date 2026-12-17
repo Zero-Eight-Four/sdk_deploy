@@ -1,0 +1,133 @@
+#include "multi_pkt_frame.hpp"
+
+#include <cstring>
+#include <iostream>
+
+using namespace types;
+
+MultiPktFrame::MultiPktFrame() {
+    mClearBufferThread_ = std::make_unique<std::thread>(&MultiPktFrame::clearBuffer, this);
+}
+
+MultiPktFrame::~MultiPktFrame() {
+    mRecvBufferMap_.clear();
+}
+
+bool MultiPktFrame::dealMultiPacket(types::frameInfo_t& frameInfo, std::shared_ptr<char> data) {
+    int recvFrameId = frameInfo.frameId;
+    int recvPacketId = frameInfo.packetId;
+    (void)(frameInfo.packetLen - kHeaderSize);
+
+    auto now = std::chrono::system_clock::now();
+    auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+
+    std::lock_guard<std::mutex> lock(mBufferMutex_);
+    auto& frame_buffer = mRecvBufferMap_[recvFrameId];
+    frame_buffer.frame_Id = recvFrameId;
+    frame_buffer.total_length = frameInfo.frameLen + kHeaderSize;
+    frame_buffer.lastTime = timestamp;
+
+    if (recvPacketId < 0 || recvPacketId > kMaxPacketCount) {
+        std::cout << "[MultiPkt] Invalid packet ID: " << recvPacketId << std::endl;
+        return false;
+    }
+
+    if (frame_buffer.packets.find(recvPacketId) != frame_buffer.packets.end()) {
+        std::cout << "[MultiPkt] Duplicate packet ID: " << recvPacketId << std::endl;
+        return false;
+    }
+
+    if (recvPacketId == 0) {
+        frame_buffer.has_header = true;
+        std::vector<char> packet_data(data.get(), data.get() + frameInfo.packetLen);
+        frame_buffer.packets[recvPacketId] = packet_data;
+        frame_buffer.received_length += packet_data.size();
+    } else {
+        std::vector<char> packet_data(data.get() + kHeaderSize, data.get() + frameInfo.packetLen);
+        frame_buffer.packets[recvPacketId] = packet_data;
+        frame_buffer.received_length += packet_data.size();
+    }
+
+    return checkFrameComplete(recvFrameId);
+}
+
+std::shared_ptr<char> MultiPktFrame::assembleAndProcessFrame(int frame_id) {
+    std::lock_guard<std::mutex> lock(mBufferMutex_);
+    auto it = mRecvBufferMap_.find(frame_id);
+    if (it == mRecvBufferMap_.end()) {
+        return nullptr;
+    }
+    auto& frame_buffer = it->second;
+    std::shared_ptr<char> complete_buffer =
+        std::shared_ptr<char>(new char[frame_buffer.total_length], [](char* p) { delete[] p; });
+
+    size_t current_pos = 0;
+    for (const auto& packet_pair : frame_buffer.packets) {
+        const auto& packet_data = packet_pair.second;
+        size_t packet_size = packet_data.size();
+
+        if (current_pos + packet_size > frame_buffer.total_length) {
+            std::cout << "[MultiPkt] Assembly overflow!" << std::endl;
+            return nullptr;
+        }
+
+        std::memcpy(complete_buffer.get() + current_pos, packet_data.data(), packet_size);
+        current_pos += packet_size;
+    }
+
+    if (current_pos != frame_buffer.total_length) {
+        std::cout << "[MultiPkt] Length mismatch: expected=" << frame_buffer.total_length
+                  << " actual=" << current_pos << std::endl;
+        return nullptr;
+    }
+
+    return complete_buffer;
+}
+
+void MultiPktFrame::clearFrameBuffer(int frame_id) {
+    std::lock_guard<std::mutex> lock(mBufferMutex_);
+    mRecvBufferMap_.erase(frame_id);
+}
+
+bool MultiPktFrame::checkFrameComplete(int frame_id) {
+    auto it = mRecvBufferMap_.find(frame_id);
+    if (it == mRecvBufferMap_.end()) return false;
+    auto& frame_buffer = it->second;
+
+    if (frame_buffer.received_length < frame_buffer.total_length) return false;
+
+    int expected_packet = 0;
+    for (const auto& packet_pair : frame_buffer.packets) {
+        if (packet_pair.first != expected_packet) {
+            std::cout << "[MultiPkt] Packet ID not contiguous, expected=" << expected_packet
+                      << " actual=" << packet_pair.first << std::endl;
+            return false;
+        }
+        expected_packet++;
+    }
+
+    if (!frame_buffer.has_header) {
+        std::cout << "[MultiPkt] Missing header packet (ID=0)" << std::endl;
+        return false;
+    }
+
+    return true;
+}
+
+void MultiPktFrame::clearBuffer() {
+    while (true) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        auto now = std::chrono::system_clock::now();
+        auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+
+        std::lock_guard<std::mutex> lock(mBufferMutex_);
+        for (auto it = mRecvBufferMap_.begin(); it != mRecvBufferMap_.end();) {
+            if (timestamp - it->second.lastTime > 3) {
+                std::cout << "[MultiPkt] Frame " << it->first << " timeout, auto-cleared" << std::endl;
+                it = mRecvBufferMap_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+}

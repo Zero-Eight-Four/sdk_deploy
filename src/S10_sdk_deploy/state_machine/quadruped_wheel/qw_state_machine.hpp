@@ -12,6 +12,11 @@
 
 #include "state_base.h"
 #include "state_machine_base.h"
+#if defined(S10_SDK_INTERNAL_BUILD)
+#include <iostream>
+#include <rclcpp/utilities.hpp>
+class UdpServer;
+#else
 #include "quadruped_wheel/idle_state.hpp"
 #include "quadruped_wheel/standup_state.hpp"
 #include "quadruped_wheel/joint_damping_state.hpp"
@@ -21,6 +26,7 @@
 #include "hardware/s10_interface.hpp"
 #include "udp_server.hpp"
 #include "dds_command_interface.hpp"
+#endif
 
 namespace qw{
 class QwStateMachine : public StateMachineBase{
@@ -39,6 +45,15 @@ public:
     const RobotName robot_name_;
     const RemoteCommandType remote_cmd_type_;
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+    QwStateMachine(RobotName robot_name, RemoteCommandType rct);
+    ~QwStateMachine();
+
+    void Start();
+    std::shared_ptr<StateBase> GetStateControllerPtr(StateName state_name);
+    void Stop();
+};
+#else
     QwStateMachine(RobotName robot_name, RemoteCommandType rct):StateMachineBase(RobotType::QuadrupedWheel),
     robot_name_(robot_name),
     remote_cmd_type_(rct) {}
@@ -137,4 +152,5 @@ public:
     }
 
 };
+#endif
 };

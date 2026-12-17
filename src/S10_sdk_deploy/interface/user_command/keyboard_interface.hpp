@@ -3,18 +3,21 @@
 
 #include "user_command_interface.h"
 #include "custom_types.h"
-#include <thread>
 #include <atomic>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
-#include <termios.h>
-#include <unistd.h>
+
+#if !defined(S10_SDK_INTERNAL_BUILD)
+#include <cctype>
+#include <chrono>
 #include <fcntl.h>
 #include <iostream>
-#include <chrono>
-#include <cctype>
-#include <mutex>
+#include <termios.h>
+#include <unistd.h>
 #include <vector>
+#endif
 
 using namespace interface;
 using namespace types;
@@ -36,6 +39,25 @@ private:
     const std::unordered_set<char> velocity_keys_ = {'w', 's', 'a', 'd', 'q', 'e'};
     const double key_timeout_ms_ = 500.0;
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+    void ClipNumber(float& num, float low, float high);
+    double GetCurrentTimeStamp();
+    static void setup_raw_mode();
+    static void restore_terminal();
+    void compute_velocity_from_held_keys(float& fwd, float& side, float& yaw);
+    void process_mode_command(char k);
+    void keyboard_loop();
+
+public:
+    KeyboardInterface(RobotName robot_name);
+    ~KeyboardInterface();
+
+    void Start() override;
+    void Stop() override;
+    UserCommand* GetUserCommand() override;
+    void set_max_velocities(float fwd, float side, float yaw);
+};
+#else
     void ClipNumber(float& num, float low, float high)
     {
         if (num < low) num = low;
@@ -234,3 +256,4 @@ public:
                   << " yaw=" << max_yaw_ << "\n";
     }
 };
+#endif

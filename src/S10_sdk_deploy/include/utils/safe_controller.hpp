@@ -85,7 +85,26 @@ private:
     std::map<uint8_t, uint16_t> error_driver_map_;
     uint32_t joint_update_state_;
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+    bool IsImuDataNormal();
+    bool IsJointDataNormal();
+    bool IsDriverStatusNormal();
+    bool IsMotorTempertureNormal();
+    bool IsBatteryNormal();
+    bool IsUserCommandNormal();
+    void PrintRobotErrorState();
 
+public:
+    SafeController(RobotType robot_type, const std::string &path);
+    ~SafeController();
+
+    void SetRobotDataSource(std::shared_ptr<interface::RobotInterface> ri);
+    void SetUserCommandDataSource(std::shared_ptr<interface::UserCommandInterface> uc);
+    void Start();
+    void Run();
+    void Stop();
+};
+#else
     bool IsImuDataNormal() {
         double current_imu_ts_ = ri_ptr_->GetImuTimestamp();
         Vec3f rpy = ri_ptr_->GetImuRpy();
@@ -401,4 +420,4 @@ public:
     }
 
 };
-
+#endif

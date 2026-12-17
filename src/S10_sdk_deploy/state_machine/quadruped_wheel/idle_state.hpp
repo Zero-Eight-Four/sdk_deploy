@@ -24,6 +24,26 @@ namespace qw {
         double enter_state_time_ = 10000.;
         double last_print_time = 0;
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+        void GetProprioceptiveData();
+        int JointDataNormalCheck();
+        int ImuDataNormalCheck();
+        void DisplayProprioceptiveInfo();
+        void DisplayAxisValue();
+        void PrintEigenVectorf(const VecXf &vec, int width = 6);
+
+    public:
+        IdleState(const RobotName &robot_name, const std::string &state_name,
+                  std::shared_ptr<ControllerData> data_ptr);
+        ~IdleState();
+
+        virtual void OnEnter();
+        virtual void OnExit();
+        virtual void Run();
+        virtual bool LoseControlJudge();
+        virtual StateName GetNextStateName();
+    };
+#else
         void GetProprioceptiveData() {
             joint_pos_ = ri_ptr_->GetJointPosition();
             joint_vel_ = ri_ptr_->GetJointVelocity();
@@ -169,6 +189,6 @@ namespace qw {
             return StateName::kIdle;
         }
     };
+#endif
 
 };
-

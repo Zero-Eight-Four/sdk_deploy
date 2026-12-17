@@ -14,11 +14,19 @@
 #include "user_command_interface.h"
 #include "drdds/msg/steer.hpp"
 #include "std_msgs/msg/string.hpp"
-#include "rclcpp/rclcpp.hpp"
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+#include <rclcpp/subscription.hpp>
+namespace rclcpp {
+class Node;
+}
+#else
+#include "rclcpp/rclcpp.hpp"
 #include <chrono>
-#include <cstring>
 #include <iostream>
+#endif
+
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -28,7 +36,7 @@ using namespace types;
 
 class DdsCommandInterface : public UserCommandInterface {
 private:
-    rclcpp::Node::SharedPtr node_;
+    std::shared_ptr<rclcpp::Node> node_;
     rclcpp::Subscription<drdds::msg::Steer>::SharedPtr steer_sub_;
     rclcpp::Subscription<std_msgs::msg::String>::SharedPtr key_sub_;
 
@@ -37,6 +45,22 @@ private:
     // 按键名 → KeyCode 映射（与 gamepad_interface.hpp 保持一致，兼容 G20/G12）
     static std::unordered_map<std::string, KeyCode> keyMap;
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+    void InitSteerSubscription();
+    void InitKeySubscription();
+    void SteerCallback(const drdds::msg::Steer::SharedPtr msg);
+    void KeyCallback(const std_msgs::msg::String::SharedPtr msg);
+
+public:
+    DdsCommandInterface(RobotName robot_name);
+    ~DdsCommandInterface();
+
+    void SetNode(std::shared_ptr<rclcpp::Node> node);
+    void Start() override;
+    void Stop() override;
+    UserCommand* GetUserCommand() override;
+};
+#else
     void SteerCallback(const drdds::msg::Steer::SharedPtr msg) {
         std::lock_guard<std::mutex> lock(cmd_mutex_);
         // 轴指令映射：参考 basic_server cmdHandle_Steer
@@ -160,3 +184,4 @@ std::unordered_map<std::string, KeyCode> DdsCommandInterface::keyMap = {
     {"G12_KEY_A", KeyCode::L2},
     {"G12_KEY_B", KeyCode::R1},
     {"G12_KEY_D", KeyCode::R2}};
+#endif

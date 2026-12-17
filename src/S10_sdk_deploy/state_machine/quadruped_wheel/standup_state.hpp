@@ -24,6 +24,24 @@ private:
     const float init_hipx_pos_ = Deg2Rad(0.);
     const float set_wheel_kd_ = 1.;
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+    void GetRobotJointValue();
+    void RecordJointData();
+    float GetHipYPosByHeight(float h);
+    float GetKneePosByHeight(float h);
+
+public:
+    StandUpState(const RobotName& robot_name, const std::string& state_name,
+                 std::shared_ptr<ControllerData> data_ptr);
+    ~StandUpState();
+
+    virtual void OnEnter();
+    virtual void OnExit();
+    virtual void Run();
+    virtual bool LoseControlJudge();
+    virtual StateName GetNextStateName();
+};
+#else
     void GetRobotJointValue(){
         current_joint_pos_ = ri_ptr_->GetJointPosition();
         current_joint_vel_ = ri_ptr_->GetJointVelocity();
@@ -161,5 +179,6 @@ public:
         return StateName::kStandUp;
     }
 };
+#endif
 
 };

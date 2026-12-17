@@ -16,6 +16,13 @@
 #include "robot_interface.h"
 #include "dds_types.h"
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+#include <rclcpp/publisher.hpp>
+#include <rclcpp/subscription.hpp>
+#else
+#include "basic_function.hpp"
+#endif
+
 #include "drdds/msg/joints_data.hpp"
 #include "drdds/msg/joints_data_cmd.hpp"
 #include "drdds/msg/imu_data.hpp"
@@ -29,7 +36,7 @@ struct JointConfig {
 };
 
 
-class DdsInterface : public RobotInterface{
+class DdsInterface : public interface::RobotInterface{
 protected:
     double ri_ts_, imu_ts_;
     Vec3f omega_body_, rpy_, acc_;
@@ -54,7 +61,43 @@ protected:
     rclcpp::Subscription<drdds::msg::ImuData>::SharedPtr imu_data_sub_;
     rclcpp::Subscription<drdds::msg::BatteryData>::SharedPtr health_data_sub_;
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+    void InitJointsEndpoints();
+    void InitImuSubscription();
+    void InitBatterySubscription();
 
+    bool IsDataUpdatedFinished();
+    void ResetPositionOffset();
+
+public:
+    int run_cnt_ = 0;
+
+    DdsInterface(const std::string &robot_name, const int &dof_num);
+    virtual ~DdsInterface();
+
+    virtual void Start();
+    virtual void Stop();
+    virtual double GetInterfaceTimeStamp();
+    virtual VecXf GetJointPosition();
+    virtual VecXf GetJointVelocity();
+    virtual VecXf GetJointTorque();
+    virtual Vec3f GetImuRpy();
+    virtual Vec3f GetImuAcc();
+    virtual Vec3f GetImuOmega();
+    virtual VecXf GetContactForce();
+    virtual void ResetJointError();
+    virtual void SetJointCommand(Eigen::Matrix<float, Eigen::Dynamic, 5> input);
+    virtual VecXf GetMotorTemperture();
+    virtual VecXf GetDriverTemperture();
+    virtual double GetImuTimestamp();
+    virtual std::vector<uint16_t> GetBatteryData();
+    virtual std::vector<uint16_t> GetDriverStatusWord();
+    virtual std::vector<uint16_t> GetJointDataID();
+    virtual void RefreshRobotData();
+    virtual void Handler(const drdds::msg::JointsData::SharedPtr msg);
+    void HandlerIMU(const drdds::msg::ImuData::SharedPtr msg);
+    void HandlerHealth(const drdds::msg::BatteryData::SharedPtr msg);
+#else
     bool IsDataUpdatedFinished() {
         bool res = data_updated_[0];
         for (int i = 0; i < dof_num_; ++i) {
@@ -106,7 +149,7 @@ protected:
 public:
     int run_cnt_ = 0;
 
-    DdsInterface(const std::string &robot_name, const int &dof_num) : RobotInterface(robot_name, dof_num) {
+    DdsInterface(const std::string &robot_name, const int &dof_num) : interface::RobotInterface(robot_name, dof_num) {
         std::cout << robot_name << " is using Ecan Hardware Interface" << std::endl;
         joint_pos_ = VecXf::Zero(dof_num_);
         joint_vel_ = VecXf::Zero(dof_num_);
@@ -122,7 +165,7 @@ public:
 
         driver_status_.resize(dof_num_);
         joint_data_id_.resize(dof_num_);
-        battery_data_.resize(BATTERY_DATA_SIZE);
+        battery_data_.resize(interface::BATTERY_DATA_SIZE);
 
         joint_cmd_pub_ = node_->create_publisher<drdds::msg::JointsDataCmd>("/JOINTS_CMD", 10);
         joint_data_sub_ = node_->create_subscription<drdds::msg::JointsData>("/JOINTS_DATA", 10,
@@ -274,4 +317,5 @@ public:
         remain_bat = battery_data_[0] / 100;
         battery_info_[0].battery_level = msg->data[0].battery_level;
     }
+#endif
 };

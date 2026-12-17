@@ -3,7 +3,6 @@
 
 #include <Eigen/Dense>
 #include <iostream>
-#include <iomanip>
 #include <vector>
 #include <deque>
 #include <map>
@@ -11,8 +10,11 @@
 #include <memory>
 #include <thread>
 #include <algorithm>
+#if !defined(S10_SDK_INTERNAL_BUILD)
+#include <iomanip>
 #include <sstream>
 #include <fstream>
+#endif
 #include <sys/timerfd.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>

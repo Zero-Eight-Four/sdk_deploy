@@ -12,7 +12,11 @@
 #pragma once
 
 #include "state_base.h"
+#if !defined(S10_SDK_INTERNAL_BUILD)
 #include "safe_controller.hpp"
+#else
+class SafeController;
+#endif
 
 class TimeTool {
 private:
@@ -24,6 +28,12 @@ private:
     struct itimerspec time_intv;  /**< Variables used to initialize the timer.*/
 public:
     timespec system_time; /**< A class for accurately obtaining time.*/
+#if defined(S10_SDK_INTERNAL_BUILD)
+    void time_init(int ms);
+    int time_interrupt();
+    double getCurrentTime(double start_time);
+    double get_start_time();
+#else
     /**
     * @brief Initialize timer, input cycle(ms).
     * @param Cycle time unit: ms
@@ -91,6 +101,7 @@ public:
         clock_gettime(1, &system_time);
         return system_time.tv_sec + system_time.tv_nsec / 1e9;
     } /**< Get start time.*/
+#endif
 };
 
 
@@ -98,6 +109,15 @@ class StateMachineBase {
 private:
     /* data */
 public:
+#if defined(S10_SDK_INTERNAL_BUILD)
+    StateMachineBase(const RobotType &robot_type);
+    virtual ~StateMachineBase();
+    virtual void Start() = 0;
+    virtual void Run();
+    virtual void RunThread();
+    virtual void Stop() = 0;
+    virtual std::shared_ptr<StateBase> GetStateControllerPtr(StateName state_name) = 0;
+#else
     StateMachineBase(const RobotType &robot_type) : robot_type_(robot_type) {
 
     }
@@ -147,6 +167,7 @@ public:
     virtual void Stop() = 0;
 
     virtual std::shared_ptr<StateBase> GetStateControllerPtr(StateName state_name) = 0;
+#endif
     
     const RobotType robot_type_;
 
@@ -164,4 +185,3 @@ public:
 
     std::thread run_thread_;
 };
-

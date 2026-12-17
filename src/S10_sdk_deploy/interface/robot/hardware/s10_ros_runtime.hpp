@@ -1,0 +1,39 @@
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include "custom_types.h"
+
+namespace rclcpp {
+class Node;
+namespace node_interfaces {
+class NodeTopicsInterface;
+}  // namespace node_interfaces
+}  // namespace rclcpp
+
+namespace interface {
+class RobotInterface;
+class UserCommandInterface;
+}  // namespace interface
+
+class UdpServer;
+
+namespace s10_internal {
+
+std::shared_ptr<rclcpp::Node> CreateNode(const std::string& name);
+std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface> GetTopicsInterface(
+    const std::shared_ptr<rclcpp::Node>& node);
+void Spin(const std::shared_ptr<rclcpp::Node>& node);
+void SpinSome(const std::shared_ptr<rclcpp::Node>& node);
+
+std::shared_ptr<interface::RobotInterface> MakeS10Interface(const std::string& robot_name);
+std::shared_ptr<interface::UserCommandInterface> MakeKeyboardInterface(types::RobotName robot_name);
+std::shared_ptr<interface::UserCommandInterface> MakeGamepadWithUdp(
+    types::RobotName robot_name, std::shared_ptr<UdpServer>& udp_server_out);
+std::shared_ptr<interface::UserCommandInterface> MakeDdsCommandInterface(types::RobotName robot_name);
+void SetDdsCommandNode(
+    const std::shared_ptr<interface::UserCommandInterface>& uc,
+    const std::shared_ptr<rclcpp::Node>& node);
+
+}  // namespace s10_internal

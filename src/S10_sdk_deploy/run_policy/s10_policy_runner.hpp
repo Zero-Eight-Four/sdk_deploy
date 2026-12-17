@@ -13,9 +13,14 @@
 #define PI 3.14159265358979323846
 
 #include "policy_runner_base.hpp"
+#include <array>
 #include <ctime>
 #include <cmath>
 #include <utility>
+#if !defined(S10_SDK_INTERNAL_BUILD)
+#include <stdexcept>
+#include <unordered_map>
+#endif
 #include <onnxruntime_cxx_api.h>
 #include <onnxruntime_c_api.h>
 
@@ -84,6 +89,22 @@ private:
     int stop_count = 1000;
 
 public:
+#if defined(S10_SDK_INTERNAL_BUILD)
+    S10PolicyRunner(const std::string &policy_name, const std::string &policy_path);
+    ~S10PolicyRunner() override;
+
+    std::vector<int> generate_permutation(
+        const std::vector<std::string>& from,
+        const std::vector<std::string>& to,
+        int default_index = 0);
+
+    void DisplayPolicyInfo();
+    void OnEnter();
+    VecXf Onnx_infer(VecXf current_observation);
+    RobotAction getRobotAction(const RobotBasicState &ro, const UserCommand &uc);
+    void setDefaultJointPos(const VecXf& pos);
+    double getCurrentTime();
+#else
     S10PolicyRunner(const std::string &policy_name, const std::string &policy_path) :
             PolicyRunnerBase(policy_name), policy_path_(policy_path),env_(ORT_LOGGING_LEVEL_WARNING, "S10PolicyRunner"),
             session_options_{},
@@ -117,10 +138,6 @@ public:
         
         robot2policy_idx = generate_permutation(robot_order, policy_order);
         policy2robot_idx = generate_permutation(policy_order, robot_order);
-        // for (int i = 0; i < action_dim; ++i){
-        //     std::cout << "robot2policy_idx[" << i << "]: " << robot2policy_idx[i] << std::endl;
-        //     std::cout << "policy2robot_idx[" << i << "]: " << policy2robot_idx[i] << std::endl;
-        // }
 
         robot_action.kp = kp_;
         robot_action.kd = kd_;
@@ -263,4 +280,5 @@ public:
         clock_gettime(1, &system_time);
         return system_time.tv_sec + system_time.tv_nsec / 1e9;
     }
+#endif
 };

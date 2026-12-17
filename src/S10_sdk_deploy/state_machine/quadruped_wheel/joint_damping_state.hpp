@@ -18,6 +18,17 @@ private:
     double time_record_, run_time_;
     MatXf joint_cmd_;
 public:
+#if defined(S10_SDK_INTERNAL_BUILD)
+    JointDampingState(const RobotName& robot_name, const std::string& state_name,
+                      std::shared_ptr<ControllerData> data_ptr);
+    ~JointDampingState();
+
+    virtual void OnEnter();
+    virtual void OnExit();
+    virtual void Run();
+    virtual bool LoseControlJudge();
+    virtual StateName GetNextStateName();
+#else
     JointDampingState(const RobotName& robot_name, const std::string& state_name, 
         std::shared_ptr<ControllerData> data_ptr):StateBase(robot_name, state_name, data_ptr){
             Vec4f one_leg_kd;
@@ -49,8 +60,8 @@ public:
         }
         return StateName::kIdle;
     }
+#endif
 };
 
 
 };
-

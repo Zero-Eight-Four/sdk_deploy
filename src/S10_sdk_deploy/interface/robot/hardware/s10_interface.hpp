@@ -5,6 +5,16 @@
 
 class S10Interface : public DdsInterface {
 protected:
+#if defined(S10_SDK_INTERNAL_BUILD)
+    void ResetPositionOffset();
+
+public:
+    S10Interface(const std::string &robot_name);
+    ~S10Interface();
+    virtual void Start();
+    virtual void Stop();
+    virtual void SetJointCommand(Eigen::Matrix<float, Eigen::Dynamic, 5> input);
+#else
     void ResetPositionOffset() {
         memset(data_updated_, 0, dof_num_ * sizeof(bool));
         this->SetJointCommand(MatXf::Zero(dof_num_, 5));
@@ -117,6 +127,5 @@ public:
         joint_cmd_pub_->publish(msg);
 
     }
-
+#endif
 };
-
