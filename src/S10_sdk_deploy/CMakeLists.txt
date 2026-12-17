@@ -157,10 +157,7 @@ set(_s10_standalone_srcs
   run_policy/s10_policy_gains.cpp
 )
 
-set(_s10_state_net_srcs
-  interface/user_command/keyboard_interface.cpp
-  interface/network/udp_server.cpp
-  interface/network/multi_pkt_frame.cpp
+set(_s10_state_core_srcs
   main.cpp
   state_machine/quadruped_wheel/qw_state_machine.cpp
   state_machine/state_machine_base.cpp
@@ -169,49 +166,72 @@ set(_s10_state_net_srcs
   state_machine/quadruped_wheel/joint_damping_state.cpp
   state_machine/quadruped_wheel/liedown_state.cpp
   state_machine/quadruped_wheel/standup_state.cpp
-  state_machine/quadruped_wheel/rl_control_state.cpp
 )
 
 if(_s10_jobs GREATER_EQUAL 6)
-  # 8-core balanced LPT groups (all 8 groups tightly clustered <= ~8.5s on x86)
-  set(_s10_grp_order g5 g0 g7 g2 g3 g4 g1 g6)
-  set(_s10_grp_g5
-    interface/user_command/ros_key_sub.cpp
-    interface/user_command/dds_command_interface.cpp
-  )
+  # 8-core pure-O3 balanced LPT groups (alphabetical g0..g7 matches descending ARM64/x86 cost
+  # so both CMake < 3.18 and >= 3.18 emit identical LPT order; g7 + runner finishes <= g0).
+  set(_s10_grp_order g0 g1 g2 g3 g4 g5 g6 g7)
   set(_s10_grp_g0
-    interface/robot/hardware/ros_joints_cmd_pub.cpp
-    interface/robot/hardware/dds_interface.cpp
-    interface/robot/hardware/s10_interface.cpp
+    interface/robot/hardware/ros_imu_data_sub.cpp
     interface/robot/hardware/s10_ros_runtime.cpp
   )
-  set(_s10_grp_g7 ${_s10_state_net_srcs})
-  set(_s10_grp_g2 interface/robot/hardware/ros_imu_data_sub.cpp)
-  set(_s10_grp_g3 interface/robot/hardware/ros_battery_data_sub.cpp)
-  set(_s10_grp_g4 interface/user_command/ros_steer_sub.cpp)
-  set(_s10_grp_g1 interface/robot/hardware/ros_joints_data_sub.cpp)
-  set(_s10_grp_g6 interface/user_command/gamepad_interface.cpp)
-else()
-  # 4-core balanced asymmetric LPT groups (g2 ~15.5s, g0 ~14.8s, g1 ~12.0s, g3 ~7.7s + runner/ctrl/gains)
-  set(_s10_grp_order g2 g0 g1 g3)
+  set(_s10_grp_g1
+    interface/robot/hardware/ros_joints_cmd_pub.cpp
+    interface/robot/hardware/ros_joints_data_sub.cpp
+  )
   set(_s10_grp_g2
     interface/robot/hardware/dds_interface.cpp
     interface/robot/hardware/s10_interface.cpp
-    interface/robot/hardware/s10_ros_runtime.cpp
-    interface/user_command/dds_command_interface.cpp
-    interface/user_command/gamepad_interface.cpp
-    interface/user_command/ros_key_sub.cpp
+    ${_s10_state_core_srcs}
   )
+  set(_s10_grp_g3
+    interface/user_command/ros_key_sub.cpp
+    interface/user_command/dds_command_interface.cpp
+  )
+  set(_s10_grp_g4
+    interface/user_command/gamepad_interface.cpp
+    interface/network/udp_server.cpp
+    interface/network/multi_pkt_frame.cpp
+  )
+  set(_s10_grp_g5
+    interface/robot/hardware/ros_battery_data_sub.cpp
+    interface/user_command/keyboard_interface.cpp
+  )
+  set(_s10_grp_g6
+    interface/user_command/ros_steer_sub.cpp
+  )
+  set(_s10_grp_g7
+    state_machine/quadruped_wheel/rl_control_state.cpp
+  )
+else()
+  # 4-core pure-O3 header-separated LPT groups (g0..g3 alphabetical = descending cost;
+  # separates <rclcpp>, json.hpp, and <Eigen> universes for RK3588 4xA76, -j4, and -j2).
+  set(_s10_grp_order g0 g1 g2 g3)
   set(_s10_grp_g0
-    interface/robot/hardware/ros_joints_cmd_pub.cpp
+    interface/robot/hardware/ros_battery_data_sub.cpp
     interface/robot/hardware/ros_joints_data_sub.cpp
     interface/robot/hardware/ros_imu_data_sub.cpp
   )
   set(_s10_grp_g1
-    interface/robot/hardware/ros_battery_data_sub.cpp
+    interface/robot/hardware/ros_joints_cmd_pub.cpp
     interface/user_command/ros_steer_sub.cpp
+    interface/user_command/ros_key_sub.cpp
+    interface/robot/hardware/s10_ros_runtime.cpp
   )
-  set(_s10_grp_g3 ${_s10_state_net_srcs})
+  set(_s10_grp_g2
+    interface/user_command/gamepad_interface.cpp
+    interface/user_command/dds_command_interface.cpp
+    interface/user_command/keyboard_interface.cpp
+    interface/network/udp_server.cpp
+    interface/network/multi_pkt_frame.cpp
+  )
+  set(_s10_grp_g3
+    interface/robot/hardware/dds_interface.cpp
+    interface/robot/hardware/s10_interface.cpp
+    ${_s10_state_core_srcs}
+    state_machine/quadruped_wheel/rl_control_state.cpp
+  )
 endif()
 
 set(S10_RL_DEPLOY_SOURCES "")
@@ -225,16 +245,16 @@ if(DEFINED CMAKE_UNITY_BUILD AND NOT CMAKE_UNITY_BUILD)
   set(_s10_use_unity FALSE)
 endif()
 
-if(_s10_use_unity AND CMAKE_VERSION VERSION_LESS "3.18.0")
-  # CMake < 3.18 (e.g. Ubuntu 20.04 Foxy cmake 3.16.3) lacks UNITY_BUILD_MODE GROUP.
-  # Generate the exact same balanced Unity group wrappers under ${CMAKE_CURRENT_BINARY_DIR}/Unity/
-  # so Foxy keeps identical grouping, LPT ordering, /Unity/ pinning, and incremental isolation.
+if(_s10_use_unity)
+  # Generate explicit write-if-different Unity group wrappers under ${CMAKE_CURRENT_BINARY_DIR}/Unity/
+  # so all CMake versions (3.16/3.22/3.28+) preserve exact _s10_grp_order descending LPT scheduling
+  # (avoiding CMake >= 3.18 UNITY_GROUP unordered_map shuffling), /Unity/ pinning, and incremental isolation.
   set(_s10_unity_dir "${CMAKE_CURRENT_BINARY_DIR}/Unity")
   file(MAKE_DIRECTORY "${_s10_unity_dir}")
   set(_s10_target_srcs "")
   foreach(_g IN LISTS _s10_grp_order)
     set(_uf "${_s10_unity_dir}/unity_${_g}_cxx.cxx")
-    set(_ucontent "/* Auto-generated balanced Unity group ${_g} for CMake < 3.18 */\n")
+    set(_ucontent "/* Auto-generated balanced Unity group ${_g} */\n")
     foreach(_src IN LISTS _s10_grp_${_g})
       string(APPEND _ucontent "#include \"${CMAKE_CURRENT_SOURCE_DIR}/${_src}\"\n")
     endforeach()
@@ -255,15 +275,6 @@ if(_s10_use_unity AND CMAKE_VERSION VERSION_LESS "3.18.0")
   set_target_properties(rl_deploy PROPERTIES UNITY_BUILD OFF)
 else()
   add_executable(rl_deploy ${S10_RL_DEPLOY_SOURCES})
-  if(_s10_use_unity)
-    set_target_properties(rl_deploy PROPERTIES
-      UNITY_BUILD ON
-      UNITY_BUILD_MODE GROUP
-    )
-    foreach(_g IN LISTS _s10_grp_order)
-      set_source_files_properties(${_s10_grp_${_g}} PROPERTIES UNITY_GROUP "${_g}")
-    endforeach()
-  endif()
 endif()
 
 target_compile_definitions(rl_deploy PRIVATE S10_SDK_INTERNAL_BUILD=1)
