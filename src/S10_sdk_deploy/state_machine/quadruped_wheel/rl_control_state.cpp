@@ -1,6 +1,5 @@
 #include "quadruped_wheel/rl_control_state.hpp"
 #include "policy_runner_base.hpp"
-#include "s10_policy_runner.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -8,6 +7,15 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+
+namespace s10_internal {
+
+void CreateS10Policy(const std::string& policy_name,
+                     const std::string& policy_path,
+                     std::shared_ptr<S10PolicyRunner>& out_s10,
+                     std::shared_ptr<PolicyRunnerBase>& out_base);
+
+}  // namespace s10_internal
 
 namespace qw {
 
@@ -57,10 +65,8 @@ RLControlState::RLControlState(const RobotName &robot_name, const std::string &s
         namespace fs = std::filesystem;
         fs::path base = fs::path(__FILE__).parent_path();
         auto model_path = fs::canonical(base / ".." / ".." / "policy" / "policy.onnx");
-        s10_policy_ = std::make_shared<S10PolicyRunner>("s10_policy", model_path.string());
+        s10_internal::CreateS10Policy("s10_policy", model_path.string(), s10_policy_, policy_ptr_);
     }
-
-    policy_ptr_ = s10_policy_;
     if (!policy_ptr_) {
         std::cerr << "error policy" << std::endl;
         exit(0);

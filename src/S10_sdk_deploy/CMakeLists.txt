@@ -128,27 +128,32 @@ set(CMAKE_INSTALL_RPATH
 )
 
 # 检测有效并行度（兼容容器 cpuset 与 RK3588 big.LITTLE 拓扑）
-set(_s10_jobs 0)
+set(_s10_total_jobs 0)
 if(DEFINED ENV{CMAKE_BUILD_PARALLEL_LEVEL} AND "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[0-9]+$")
-  set(_s10_jobs "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}")
+  set(_s10_total_jobs "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}")
 elseif(DEFINED ENV{MAKEFLAGS} AND "$ENV{MAKEFLAGS}" MATCHES "-j ?([0-9]+)")
-  set(_s10_jobs "${CMAKE_MATCH_1}")
+  set(_s10_total_jobs "${CMAKE_MATCH_1}")
 else()
   execute_process(COMMAND nproc OUTPUT_VARIABLE _s10_nproc OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
   if(_s10_nproc MATCHES "^[0-9]+$")
-    set(_s10_jobs "${_s10_nproc}")
+    set(_s10_total_jobs "${_s10_nproc}")
   else()
-    cmake_host_system_information(RESULT _s10_jobs QUERY NUMBER_OF_LOGICAL_CORES)
+    cmake_host_system_information(RESULT _s10_total_jobs QUERY NUMBER_OF_LOGICAL_CORES)
   endif()
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_cpu_topology.cmake" OPTIONAL)
 if(COMMAND s10_detect_big_cores)
   s10_detect_big_cores()
-  if(BIG_CORE_COUNT GREATER 0 AND BIG_CORE_COUNT LESS_EQUAL 5)
-    # 异构 4 大核平台按 4 个均衡 Unity 组划分，避免大核被长尾独占
-    set(_s10_jobs "${BIG_CORE_COUNT}")
-  endif()
+endif()
+
+set(_s10_sched_mode "4c")
+if(BIG_CORE_COUNT GREATER_EQUAL 3 AND BIG_CORE_COUNT LESS_EQUAL 5 AND _s10_total_jobs GREATER_EQUAL 7)
+  set(_s10_sched_mode "het44")
+elseif(BIG_CORE_COUNT GREATER 0 AND BIG_CORE_COUNT LESS_EQUAL 5)
+  set(_s10_sched_mode "4c")
+elseif(_s10_total_jobs GREATER_EQUAL 6)
+  set(_s10_sched_mode "8c")
 endif()
 
 set(_s10_standalone_srcs
@@ -168,10 +173,53 @@ set(_s10_state_core_srcs
   state_machine/quadruped_wheel/standup_state.cpp
 )
 
-if(_s10_jobs GREATER_EQUAL 6)
-  # 8-core pure-O3 balanced LPT groups (alphabetical g0..g7 matches descending ARM64/x86 cost;
-  # rl_control_state shares g0's single <Eigen/Dense> parse and g7=s10_ros_runtime yields to runner).
-  set(_s10_grp_order g0 g1 g2 g3 g4 g5 g6 g7)
+if(_s10_sched_mode STREQUAL "het44")
+  # RK3588 4xA76 + 4xA55 heterogeneous LPT: 5 big-core pinned groups (heavy ROS/JSON/DDS)
+  # + 3 unpinned little-core groups + standalone files so all 8 cores run from t=0.
+  set(_s10_grp_order big_g0 big_g1 big_g2 big_g3 big_g4 lit_g0 lit_g1 lit_g2)
+  set(_s10_grp_big_g0
+    interface/robot/hardware/ros_battery_data_sub.cpp
+    interface/robot/hardware/ros_joints_data_sub.cpp
+  )
+  set(_s10_grp_big_g1
+    interface/robot/hardware/ros_imu_data_sub.cpp
+    interface/user_command/ros_steer_sub.cpp
+  )
+  set(_s10_grp_big_g2
+    interface/user_command/ros_key_sub.cpp
+    interface/user_command/dds_command_interface.cpp
+    interface/robot/hardware/ros_joints_cmd_pub.cpp
+  )
+  set(_s10_grp_big_g3
+    interface/user_command/gamepad_interface.cpp
+  )
+  set(_s10_grp_big_g4
+    interface/robot/hardware/dds_interface.cpp
+  )
+  set(_s10_grp_lit_g0
+    interface/robot/hardware/s10_interface.cpp
+    main.cpp
+    state_machine/quadruped_wheel/qw_state_machine.cpp
+    state_machine/state_machine_base.cpp
+    include/utils/safe_controller.cpp
+  )
+  set(_s10_grp_lit_g1
+    state_machine/quadruped_wheel/idle_state.cpp
+    state_machine/quadruped_wheel/joint_damping_state.cpp
+    state_machine/quadruped_wheel/liedown_state.cpp
+    state_machine/quadruped_wheel/standup_state.cpp
+    state_machine/quadruped_wheel/rl_control_state.cpp
+  )
+  set(_s10_grp_lit_g2
+    interface/robot/hardware/s10_ros_runtime.cpp
+    interface/user_command/keyboard_interface.cpp
+    interface/network/udp_server.cpp
+    interface/network/multi_pkt_frame.cpp
+  )
+elseif(_s10_sched_mode STREQUAL "8c")
+  # Homogeneous 8-core zero-collision LPT: 7 Unity groups (g0..g6) + 8th slot executes
+  # interface.a -> runner -> ctrl -> gains so all 8 cores finish tightly clustered.
+  set(_s10_grp_order g0 g1 g2 g3 g4 g5 g6)
   set(_s10_grp_g0
     interface/robot/hardware/dds_interface.cpp
     interface/robot/hardware/s10_interface.cpp
@@ -179,43 +227,40 @@ if(_s10_jobs GREATER_EQUAL 6)
     state_machine/quadruped_wheel/rl_control_state.cpp
   )
   set(_s10_grp_g1
-    interface/robot/hardware/ros_joints_cmd_pub.cpp
-    interface/robot/hardware/ros_joints_data_sub.cpp
-  )
-  set(_s10_grp_g2
     interface/user_command/ros_key_sub.cpp
     interface/user_command/dds_command_interface.cpp
   )
-  set(_s10_grp_g3
-    interface/robot/hardware/ros_battery_data_sub.cpp
-    interface/user_command/keyboard_interface.cpp
+  set(_s10_grp_g2
+    interface/robot/hardware/ros_joints_cmd_pub.cpp
+    interface/robot/hardware/ros_joints_data_sub.cpp
   )
-  set(_s10_grp_g4
+  set(_s10_grp_g3
     interface/user_command/gamepad_interface.cpp
     interface/network/udp_server.cpp
     interface/network/multi_pkt_frame.cpp
   )
-  set(_s10_grp_g5
+  set(_s10_grp_g4
     interface/robot/hardware/ros_imu_data_sub.cpp
+    interface/robot/hardware/s10_ros_runtime.cpp
+  )
+  set(_s10_grp_g5
+    interface/robot/hardware/ros_battery_data_sub.cpp
+    interface/user_command/keyboard_interface.cpp
   )
   set(_s10_grp_g6
     interface/user_command/ros_steer_sub.cpp
   )
-  set(_s10_grp_g7
-    interface/robot/hardware/s10_ros_runtime.cpp
-  )
 else()
-  # 4-core pure-O3 header-separated LPT groups (g0..g3 alphabetical = descending cost;
-  # separates <rclcpp>, json.hpp, and <Eigen> universes for RK3588 4xA76, -j4, and -j2).
+  # 4-core/2-core rebalanced pure-O3 header-separated LPT groups (bat <-> steer equalizes g0/g1).
   set(_s10_grp_order g0 g1 g2 g3)
   set(_s10_grp_g0
-    interface/robot/hardware/ros_battery_data_sub.cpp
+    interface/user_command/ros_steer_sub.cpp
     interface/robot/hardware/ros_joints_data_sub.cpp
     interface/robot/hardware/ros_imu_data_sub.cpp
   )
   set(_s10_grp_g1
     interface/robot/hardware/ros_joints_cmd_pub.cpp
-    interface/user_command/ros_steer_sub.cpp
+    interface/robot/hardware/ros_battery_data_sub.cpp
     interface/user_command/ros_key_sub.cpp
     interface/robot/hardware/s10_ros_runtime.cpp
   )
@@ -247,8 +292,7 @@ endif()
 
 if(_s10_use_unity)
   # Generate explicit write-if-different Unity group wrappers under ${CMAKE_CURRENT_BINARY_DIR}/Unity/
-  # so all CMake versions (3.16/3.22/3.28+) preserve exact _s10_grp_order descending LPT scheduling
-  # (avoiding CMake >= 3.18 UNITY_GROUP unordered_map shuffling), /Unity/ pinning, and incremental isolation.
+  # so all CMake versions (3.16/3.22/3.28+) preserve deterministic LPT ordering and /Unity/ pinning.
   set(_s10_unity_dir "${CMAKE_CURRENT_BINARY_DIR}/Unity")
   file(MAKE_DIRECTORY "${_s10_unity_dir}")
   set(_s10_target_srcs "")
@@ -270,7 +314,23 @@ if(_s10_use_unity)
     endif()
     list(APPEND _s10_target_srcs "${_uf}")
   endforeach()
-  list(APPEND _s10_target_srcs ${_s10_standalone_srcs})
+  if(_s10_sched_mode STREQUAL "het44")
+    set(_s10_target_srcs
+      "${_s10_unity_dir}/unity_big_g0_cxx.cxx"
+      "${_s10_unity_dir}/unity_big_g1_cxx.cxx"
+      "${_s10_unity_dir}/unity_big_g2_cxx.cxx"
+      "${_s10_unity_dir}/unity_big_g3_cxx.cxx"
+      "${_s10_unity_dir}/unity_lit_g2_cxx.cxx"
+      run_policy/s10_policy_runner.cpp
+      "${_s10_unity_dir}/unity_lit_g0_cxx.cxx"
+      "${_s10_unity_dir}/unity_lit_g1_cxx.cxx"
+      "${_s10_unity_dir}/unity_big_g4_cxx.cxx"
+      state_machine/parameters/s10_control_parameters.cpp
+      run_policy/s10_policy_gains.cpp
+    )
+  else()
+    list(APPEND _s10_target_srcs ${_s10_standalone_srcs})
+  endif()
   add_library(rl_deploy_objs OBJECT ${_s10_target_srcs})
   set_target_properties(rl_deploy_objs PROPERTIES UNITY_BUILD OFF)
 else()
@@ -286,7 +346,10 @@ ament_target_dependencies(rl_deploy_objs
 )
 
 if(S10_TASKSET_PREFIX AND CMAKE_GENERATOR STREQUAL "Unix Makefiles")
-  if(BIG_CORE_COUNT GREATER 0)
+  if(_s10_sched_mode STREQUAL "het44")
+    set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/unity_big_,$@),$(strip ${S10_TASKSET_PREFIX}))")
+    s10_pin_compile(rl_deploy_objs)
+  elseif(BIG_CORE_COUNT GREATER 0)
     set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/,$@),$(strip ${S10_TASKSET_PREFIX}))")
     s10_pin_compile(rl_deploy_objs)
   elseif(S10_ISOLATED_PIN)

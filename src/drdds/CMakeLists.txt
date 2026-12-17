@@ -434,9 +434,11 @@ foreach(_ct ${_drdds_all_compiled_targets})
     endif()
     set(_nchunks 1)
     if(_drdds_jobs GREATER_EQUAL 6)
-      if(_ct STREQUAL "${PROJECT_NAME}__rosidl_generator_c"
-         OR _ct STREQUAL "${PROJECT_NAME}__rosidl_typesupport_fastrtps_cpp"
-         OR _ct STREQUAL "${PROJECT_NAME}__rosidl_typesupport_fastrtps_c")
+      if(_ct STREQUAL "${PROJECT_NAME}__rosidl_typesupport_fastrtps_cpp")
+        set(_nchunks 4)
+      elseif(_ct STREQUAL "${PROJECT_NAME}__rosidl_generator_c"
+             OR _ct STREQUAL "${PROJECT_NAME}__rosidl_typesupport_introspection_cpp"
+             OR _ct STREQUAL "${PROJECT_NAME}__rosidl_typesupport_fastrtps_c")
         set(_nchunks 2)
       endif()
     endif()
@@ -448,7 +450,11 @@ endforeach()
 foreach(_lpt_tgt IN ITEMS
   ${PROJECT_NAME}__rosidl_typesupport_fastrtps_cpp_obj_0
   ${PROJECT_NAME}__rosidl_typesupport_fastrtps_cpp_obj_1
+  ${PROJECT_NAME}__rosidl_typesupport_fastrtps_cpp_obj_2
+  ${PROJECT_NAME}__rosidl_typesupport_fastrtps_cpp_obj_3
   ${PROJECT_NAME}__rosidl_typesupport_fastrtps_cpp_obj
+  ${PROJECT_NAME}__rosidl_typesupport_introspection_cpp_obj_0
+  ${PROJECT_NAME}__rosidl_typesupport_introspection_cpp_obj_1
   ${PROJECT_NAME}__rosidl_typesupport_introspection_cpp_obj
   ${PROJECT_NAME}__rosidl_typesupport_fastrtps_c_obj_0
   ${PROJECT_NAME}__rosidl_typesupport_fastrtps_c_obj_1

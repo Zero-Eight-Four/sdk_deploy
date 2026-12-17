@@ -13,7 +13,9 @@
 
 #include "common_types.h"
 #include "basic_function.hpp"
+#if !defined(S10_SDK_INTERNAL_BUILD)
 #include "onnxruntime_cxx_api.h"
+#endif
 
 using namespace types;
 

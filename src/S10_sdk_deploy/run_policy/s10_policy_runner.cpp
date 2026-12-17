@@ -173,3 +173,15 @@ double S10PolicyRunner::getCurrentTime() {
     clock_gettime(1, &system_time);
     return system_time.tv_sec + system_time.tv_nsec / 1e9;
 }
+
+namespace s10_internal {
+
+void CreateS10Policy(const std::string& policy_name,
+                     const std::string& policy_path,
+                     std::shared_ptr<S10PolicyRunner>& out_s10,
+                     std::shared_ptr<PolicyRunnerBase>& out_base) {
+    out_s10 = std::make_shared<S10PolicyRunner>(policy_name, policy_path);
+    out_base = out_s10;
+}
+
+}  // namespace s10_internal
