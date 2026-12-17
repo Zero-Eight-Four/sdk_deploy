@@ -25,11 +25,7 @@ inline float Rad2Deg(float rad){
 }
 
 inline float LimitNumber(float data, float limit){
-#if defined(__GNUC__) || defined(__clang__)
-    limit = __builtin_fabsf(limit);
-#else
-    limit = fabs(limit);
-#endif
+    limit = s10_math::fabs_val(limit);
     if(data > limit) data = limit;
     else if(data < -limit) data = -limit;
     return data;
@@ -46,15 +42,9 @@ inline float LimitNumber(float data, float low, float high){
 }
 
 inline Mat3f RpyToRm(const Vec3f &rpy){
-#if defined(__GNUC__) || defined(__clang__)
-    const float cr = __builtin_cosf(rpy(0)), sr = __builtin_sinf(rpy(0));
-    const float cp = __builtin_cosf(rpy(1)), sp = __builtin_sinf(rpy(1));
-    const float cy = __builtin_cosf(rpy(2)), sy = __builtin_sinf(rpy(2));
-#else
-    const float cr = std::cos(rpy(0)), sr = std::sin(rpy(0));
-    const float cp = std::cos(rpy(1)), sp = std::sin(rpy(1));
-    const float cy = std::cos(rpy(2)), sy = std::sin(rpy(2));
-#endif
+    const float cr = s10_math::cos_val(rpy(0)), sr = s10_math::sin_val(rpy(0));
+    const float cp = s10_math::cos_val(rpy(1)), sp = s10_math::sin_val(rpy(1));
+    const float cy = s10_math::cos_val(rpy(2)), sy = s10_math::sin_val(rpy(2));
     Mat3f rm;
     rm(0, 0) = cy * cp;
     rm(0, 1) = cy * sp * sr - sy * cr;
@@ -69,11 +59,7 @@ inline Mat3f RpyToRm(const Vec3f &rpy){
 }
 
 inline float NormalizeAngle(float angle) {
-#if defined(__GNUC__) || defined(__clang__)
-    float result = static_cast<float>(__builtin_fmod(static_cast<double>(angle), 2 * M_PI));
-#else
-    float result = std::fmod(angle, 2 * M_PI);
-#endif
+    float result = static_cast<float>(s10_math::fmod_val(static_cast<double>(angle), 2 * M_PI));
     if (result < 0) {
         result += 2 * M_PI;
     }

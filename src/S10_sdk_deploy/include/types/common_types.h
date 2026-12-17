@@ -2,9 +2,6 @@
 #pragma once
 
 #include "s10_math.hpp"
-#if !defined(__GNUC__) && !defined(__clang__)
-#include <cmath>
-#endif
 #include <cstdint>
 #include <string>
 #include <unistd.h>

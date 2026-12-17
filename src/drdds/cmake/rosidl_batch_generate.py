@@ -27,6 +27,118 @@ import traceback
 import warnings
 
 
+def _parse_cpu_list(text: str) -> list[int]:
+    cpus: list[int] = []
+    for part in text.strip().split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            lo_s, hi_s = part.split("-", 1)
+            if lo_s.isdigit() and hi_s.isdigit():
+                lo, hi = int(lo_s), int(hi_s)
+                if lo <= hi:
+                    cpus.extend(range(lo, hi + 1))
+        elif part.isdigit():
+            cpus.append(int(part))
+    return sorted(set(cpus))
+
+
+_BIG_ARM_PARTS = {
+    0xD08, 0xD09, 0xD0A, 0xD0B, 0xD0C, 0xD0D, 0xD0E,
+    0xD40, 0xD41, 0xD44, 0xD47, 0xD48, 0xD49, 0xD4A, 0xD4B,
+    0xD4C, 0xD4D, 0xD4E, 0xD4F, 0xD80, 0xD81, 0xD82, 0xD84,
+    0xD85, 0xD87,
+}
+_LITTLE_ARM_PARTS = {0xD03, 0xD04, 0xD05, 0xD07, 0xD46}
+
+
+def _detect_cpu_topology() -> tuple[list[int], bool]:
+    """Return (pin_cpus, use_per_core_slots) strictly within current sched_getaffinity."""
+    try:
+        allowed = sorted(os.sched_getaffinity(0))
+    except AttributeError:
+        return [], False
+    if len(allowed) <= 1:
+        return [], False
+
+    iso_env = os.environ.get("S10_TEST_ISOLATED_CORES")
+    isolated: set[int] = set()
+    if iso_env is not None:
+        isolated = set(_parse_cpu_list(iso_env))
+    else:
+        iso_path = pathlib.Path("/sys/devices/system/cpu/isolated")
+        try:
+            if iso_path.is_file():
+                isolated = set(_parse_cpu_list(iso_path.read_text(encoding="utf-8")))
+        except OSError:
+            pass
+
+    big: list[int] = []
+    big_env = os.environ.get("S10_TEST_BIG_CORES", "").strip()
+    if big_env:
+        req = set(_parse_cpu_list(big_env))
+        big = [c for c in allowed if c in req]
+    else:
+        midr_big: list[int] = []
+        midr_lit: list[int] = []
+        midr_ok = True
+        for cpu in allowed:
+            mp = pathlib.Path(f"/sys/devices/system/cpu/cpu{cpu}/regs/identification/midr_el1")
+            try:
+                val = int(mp.read_text(encoding="utf-8").strip(), 16)
+            except (OSError, ValueError):
+                midr_ok = False
+                break
+            part = (val >> 4) & 0xFFF
+            if part in _BIG_ARM_PARTS:
+                midr_big.append(cpu)
+            elif part in _LITTLE_ARM_PARTS:
+                midr_lit.append(cpu)
+            else:
+                midr_ok = False
+                break
+        if midr_ok and midr_big and midr_lit:
+            big = midr_big
+        else:
+            caps: dict[int, int] = {}
+            for cpu in allowed:
+                cp = pathlib.Path(f"/sys/devices/system/cpu/cpu{cpu}/cpu_capacity")
+                try:
+                    v = int(cp.read_text(encoding="utf-8").strip())
+                    if v > 0:
+                        caps[cpu] = v
+                except (OSError, ValueError):
+                    break
+            if len(caps) == len(allowed):
+                c_min, c_max = min(caps.values()), max(caps.values())
+                if c_max * 2 >= c_min * 3:
+                    thresh = (c_min + c_max) // 2
+                    cap_big = [c for c in allowed if caps[c] > thresh]
+                    cap_lit = [c for c in allowed if caps[c] <= thresh]
+                    if cap_big and cap_lit:
+                        big = cap_big
+
+    if 0 < len(big) < len(allowed):
+        is_iso = any(c in isolated for c in big)
+        ordered = (big[1:] + big[:1]) if (is_iso and len(big) > 1) else big
+        return ordered, is_iso
+
+    if sum(1 for c in allowed if c in isolated) >= 2:
+        return (allowed[1:] + allowed[:1]), True
+
+    return [], False
+
+
+def _set_affinity_safe(cpus: set[int] | list[int] | None) -> None:
+    if not cpus:
+        return
+    try:
+        os.sched_setaffinity(0, set(cpus))
+    except (AttributeError, OSError):
+        pass
+
+
 def _load_manifest(path: str) -> list[dict]:
     jobs = []
     with open(path, "r", encoding="utf-8") as fh:
@@ -916,9 +1028,11 @@ def _install_idl_cache_and_prewarm(
     _install_em_cache()
 
 
-def _run_job_in_child(job: dict) -> int:
+def _run_job_in_child(job: dict, pin_cpu: int | None = None) -> int:
     pid = os.fork()
     if pid == 0:
+        if pin_cpu is not None:
+            _set_affinity_safe({pin_cpu})
         code = 1
         try:
             os.chdir(job["cwd"])
@@ -958,7 +1072,12 @@ def _wait_pids(pids: dict[int, str]) -> None:
             raise RuntimeError(f"ROSIDL job {name} failed with exit code {rc}")
 
 
-def _run_jobs_dag(wave1: list[dict], wave2: list[dict], max_workers: int) -> None:
+def _run_jobs_dag(
+    wave1: list[dict],
+    wave2: list[dict],
+    max_workers: int,
+    slot_cpus: list[int] | None = None,
+) -> None:
     """Overlap Wave 1 with independent Wave 2 jobs; unblock dependent Wave 2 jobs once Wave 1 finishes."""
     if not wave1 and not wave2:
         return
@@ -987,19 +1106,25 @@ def _run_jobs_dag(wave1: list[dict], wave2: list[dict], max_workers: int) -> Non
         blocked.clear()
 
     wave1_remaining = len(wave1)
-    running: dict[int, tuple[str, int]] = {}
+    free_slots: list[int] = list(slot_cpus) if slot_cpus else []
+    eff_limit = min(max_workers, len(free_slots)) if slot_cpus else max_workers
+    eff_limit = max(eff_limit, 1)
+    running: dict[int, tuple[str, int, int | None]] = {}
 
     while ready or running:
-        while ready and len(running) < max_workers:
+        while ready and len(running) < eff_limit:
             job = ready.pop(0)
-            pid = _run_job_in_child(job)
-            running[pid] = (job["name"], job["wave"])
+            slot = free_slots.pop(0) if free_slots else None
+            pid = _run_job_in_child(job, pin_cpu=slot)
+            running[pid] = (job["name"], job["wave"], slot)
         if not running:
             break
         pid, status = os.waitpid(-1, 0)
-        name, wv = running.pop(pid, ("unknown", 0))
+        name, wv, slot = running.pop(pid, ("unknown", 0, None))
+        if slot is not None:
+            free_slots.append(slot)
         if os.WIFSIGNALED(status) or os.WEXITSTATUS(status) != 0:
-            _wait_pids({p: n for p, (n, _) in running.items()})
+            _wait_pids({p: n for p, (n, _, _) in running.items()})
             raise RuntimeError(f"ROSIDL job {name} failed (status={status})")
         if wv == 1:
             wave1_remaining -= 1
@@ -1411,6 +1536,15 @@ def main() -> int:
     eff_cpus = min(avail_cpus, env_limit) if env_limit is not None else avail_cpus
     eff_cpus = max(eff_cpus, 1)
 
+    pin_cpus, per_core_slots = _detect_cpu_topology()
+    if pin_cpus:
+        if per_core_slots:
+            _set_affinity_safe({pin_cpus[0]})
+        else:
+            _set_affinity_safe(pin_cpus)
+        if len(pin_cpus) < avail_cpus:
+            eff_cpus = min(eff_cpus, len(pin_cpus))
+
     extra_inputs: set[str] = set()
     if args.adapt_pkg and args.adapt_args and args.adapt_out_dir and args.adapt_out_file:
         _run_adapt_wave0(
@@ -1443,7 +1577,7 @@ def main() -> int:
         for job in wave2:
             if job["name"] == "rosidl_typesupport_introspection_cpp":
                 job["fwd_hdr"] = os.path.abspath(args.fwd_hdr)
-    _run_jobs_dag(wave1, wave2, max_workers)
+    _run_jobs_dag(wave1, wave2, max_workers, slot_cpus=(pin_cpus if per_core_slots else None))
     _sync_stamp(args.stamp, input_files)
     return 0
 

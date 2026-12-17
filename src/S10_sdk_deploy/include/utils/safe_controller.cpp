@@ -40,11 +40,7 @@ bool SafeController::IsImuDataNormal() {
     }
 
     for (int i = 0; i < 3; ++i) {
-#if defined(__GNUC__) || defined(__clang__)
-        if (__builtin_isnan(rpy(i)) || __builtin_isnan(acc(i)) || __builtin_isnan(omg(i))) {
-#else
-        if (std::isnan(rpy(i)) || std::isnan(acc(i)) || std::isnan(omg(i))) {
-#endif
+        if (s10_math::is_nan(rpy(i)) || s10_math::is_nan(acc(i)) || s10_math::is_nan(omg(i))) {
             res = false;
             robot_error_state_.imu_num_error = 1;
         }
@@ -79,11 +75,7 @@ bool SafeController::IsJointDataNormal() {
     robot_error_state_.joint_num_error = 0;
     joint_update_state_ = 0;
     for (int i = 0; i < joint_pos.size(); ++i) {
-#if defined(__GNUC__) || defined(__clang__)
-        if (__builtin_isnan(joint_pos(i)) || __builtin_isnan(joint_vel(i)) || __builtin_isnan(joint_tau(i))) {
-#else
-        if (std::isnan(joint_pos(i)) || std::isnan(joint_vel(i)) || std::isnan(joint_tau(i))) {
-#endif
+        if (s10_math::is_nan(joint_pos(i)) || s10_math::is_nan(joint_vel(i)) || s10_math::is_nan(joint_tau(i))) {
             robot_error_state_.joint_num_error = 1;
             res = false;
         }

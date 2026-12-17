@@ -14,15 +14,47 @@ inline int min_int(int a, int b) { return a < b ? a : b; }
 #if defined(__GNUC__) || defined(__clang__)
 inline float sqrt_val(float x) { return __builtin_sqrtf(x); }
 inline double sqrt_val(double x) { return __builtin_sqrt(x); }
+inline float sin_val(float x) { return __builtin_sinf(x); }
+inline double sin_val(double x) { return __builtin_sin(x); }
+inline float cos_val(float x) { return __builtin_cosf(x); }
+inline double cos_val(double x) { return __builtin_cos(x); }
+inline float fmod_val(float x, float y) { return __builtin_fmodf(x, y); }
+inline double fmod_val(double x, double y) { return __builtin_fmod(x, y); }
+inline float fabs_val(float x) { return __builtin_fabsf(x); }
+inline double fabs_val(double x) { return __builtin_fabs(x); }
+inline bool is_nan(float x) { return __builtin_isnan(x); }
+inline bool is_nan(double x) { return __builtin_isnan(x); }
+inline bool is_finite(float x) { return __builtin_isfinite(x); }
+inline bool is_finite(double x) { return __builtin_isfinite(x); }
 #else
 inline float sqrt_val(float x) { return std::sqrt(x); }
 inline double sqrt_val(double x) { return std::sqrt(x); }
+inline float sin_val(float x) { return std::sin(x); }
+inline double sin_val(double x) { return std::sin(x); }
+inline float cos_val(float x) { return std::cos(x); }
+inline double cos_val(double x) { return std::cos(x); }
+inline float fmod_val(float x, float y) { return std::fmod(x, y); }
+inline double fmod_val(double x, double y) { return std::fmod(x, y); }
+inline float fabs_val(float x) { return std::fabs(x); }
+inline double fabs_val(double x) { return std::fabs(x); }
+inline bool is_nan(float x) { return std::isnan(x); }
+inline bool is_nan(double x) { return std::isnan(x); }
+inline bool is_finite(float x) { return std::isfinite(x); }
+inline bool is_finite(double x) { return std::isfinite(x); }
 #endif
 template <typename T>
 inline void fill_val(T* dst, int n, T v) {
     for (int i = 0; i < n; ++i) dst[i] = v;
 }
 }  // namespace detail
+
+using detail::cos_val;
+using detail::fabs_val;
+using detail::fmod_val;
+using detail::is_finite;
+using detail::is_nan;
+using detail::sin_val;
+using detail::sqrt_val;
 
 template <typename T>
 struct Vec3;

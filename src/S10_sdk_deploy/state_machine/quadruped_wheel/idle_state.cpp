@@ -27,11 +27,7 @@ int IdleState::JointDataNormalCheck() {
     joint_pos_lower << fl_lower, fr_lower, fl_lower, fr_lower;
     joint_pos_upper << fl_upper, fr_upper, fl_upper, fr_upper;
     for (int i = 0; i < 16; ++i) {
-#if defined(__GNUC__) || defined(__clang__)
-        if (__builtin_isnan(joint_pos_(i))) {
-#else
-        if (std::isnan(joint_pos_(i))) {
-#endif
+        if (s10_math::is_nan(joint_pos_(i))) {
             return 1;
         }
         if (joint_pos_(i) > joint_pos_upper(i) + 0.2) {
@@ -40,11 +36,7 @@ int IdleState::JointDataNormalCheck() {
         if (joint_pos_(i) < joint_pos_lower(i) - 0.2) {
             return 3;
         }
-#if defined(__GNUC__) || defined(__clang__)
-        if (__builtin_isnan(joint_vel_(i))) {
-#else
-        if (std::isnan(joint_vel_(i))) {
-#endif
+        if (s10_math::is_nan(joint_vel_(i))) {
             return 4;
         } else {
             if (i % 4 == 3) {
@@ -59,21 +51,12 @@ int IdleState::JointDataNormalCheck() {
 
 int IdleState::ImuDataNormalCheck() {
     for (int i = 0; i < 3; ++i) {
-#if defined(__GNUC__) || defined(__clang__)
-        if (__builtin_isnan(rpy_(i)) || __builtin_fabsf(rpy_(i)) > M_PI) {
+        if (s10_math::is_nan(rpy_(i)) || s10_math::fabs_val(rpy_(i)) > M_PI) {
             return 1;
         }
-        if (__builtin_isnan(omg_(i)) || __builtin_fabsf(omg_(i)) > M_PI) {
+        if (s10_math::is_nan(omg_(i)) || s10_math::fabs_val(omg_(i)) > M_PI) {
             return 2;
         }
-#else
-        if (std::isnan(rpy_(i)) || fabs(rpy_(i)) > M_PI) {
-            return 1;
-        }
-        if (std::isnan(omg_(i)) || fabs(omg_(i)) > M_PI) {
-            return 2;
-        }
-#endif
     }
     if (acc_.norm() < 0.1 * gravity || acc_.norm() > 3.0 * gravity) {
         return 3;
