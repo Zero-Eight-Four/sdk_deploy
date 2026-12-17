@@ -169,25 +169,26 @@ set(_s10_state_core_srcs
 )
 
 if(_s10_jobs GREATER_EQUAL 6)
-  # 8-core pure-O3 balanced LPT groups (alphabetical g0..g7 matches descending ARM64/x86 cost
-  # so both CMake < 3.18 and >= 3.18 emit identical LPT order; g7 + runner finishes <= g0).
+  # 8-core pure-O3 balanced LPT groups (alphabetical g0..g7 matches descending ARM64/x86 cost;
+  # rl_control_state shares g0's single <Eigen/Dense> parse and g7=s10_ros_runtime yields to runner).
   set(_s10_grp_order g0 g1 g2 g3 g4 g5 g6 g7)
   set(_s10_grp_g0
-    interface/robot/hardware/ros_imu_data_sub.cpp
-    interface/robot/hardware/s10_ros_runtime.cpp
+    interface/robot/hardware/dds_interface.cpp
+    interface/robot/hardware/s10_interface.cpp
+    ${_s10_state_core_srcs}
+    state_machine/quadruped_wheel/rl_control_state.cpp
   )
   set(_s10_grp_g1
     interface/robot/hardware/ros_joints_cmd_pub.cpp
     interface/robot/hardware/ros_joints_data_sub.cpp
   )
   set(_s10_grp_g2
-    interface/robot/hardware/dds_interface.cpp
-    interface/robot/hardware/s10_interface.cpp
-    ${_s10_state_core_srcs}
-  )
-  set(_s10_grp_g3
     interface/user_command/ros_key_sub.cpp
     interface/user_command/dds_command_interface.cpp
+  )
+  set(_s10_grp_g3
+    interface/robot/hardware/ros_battery_data_sub.cpp
+    interface/user_command/keyboard_interface.cpp
   )
   set(_s10_grp_g4
     interface/user_command/gamepad_interface.cpp
@@ -195,14 +196,13 @@ if(_s10_jobs GREATER_EQUAL 6)
     interface/network/multi_pkt_frame.cpp
   )
   set(_s10_grp_g5
-    interface/robot/hardware/ros_battery_data_sub.cpp
-    interface/user_command/keyboard_interface.cpp
+    interface/robot/hardware/ros_imu_data_sub.cpp
   )
   set(_s10_grp_g6
     interface/user_command/ros_steer_sub.cpp
   )
   set(_s10_grp_g7
-    state_machine/quadruped_wheel/rl_control_state.cpp
+    interface/robot/hardware/s10_ros_runtime.cpp
   )
 else()
   # 4-core pure-O3 header-separated LPT groups (g0..g3 alphabetical = descending cost;
@@ -271,25 +271,38 @@ if(_s10_use_unity)
     list(APPEND _s10_target_srcs "${_uf}")
   endforeach()
   list(APPEND _s10_target_srcs ${_s10_standalone_srcs})
-  add_executable(rl_deploy ${_s10_target_srcs})
-  set_target_properties(rl_deploy PROPERTIES UNITY_BUILD OFF)
+  add_library(rl_deploy_objs OBJECT ${_s10_target_srcs})
+  set_target_properties(rl_deploy_objs PROPERTIES UNITY_BUILD OFF)
 else()
-  add_executable(rl_deploy ${S10_RL_DEPLOY_SOURCES})
+  add_library(rl_deploy_objs OBJECT ${S10_RL_DEPLOY_SOURCES})
 endif()
 
-target_compile_definitions(rl_deploy PRIVATE S10_SDK_INTERNAL_BUILD=1)
+set_target_properties(rl_deploy_objs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_definitions(rl_deploy_objs PRIVATE S10_SDK_INTERNAL_BUILD=1)
+ament_target_dependencies(rl_deploy_objs
+  rclcpp
+  std_msgs
+  drdds
+)
 
 if(S10_TASKSET_PREFIX AND CMAKE_GENERATOR STREQUAL "Unix Makefiles")
   if(BIG_CORE_COUNT GREATER 0)
     set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/,$@),$(strip ${S10_TASKSET_PREFIX}))")
+    s10_pin_compile(rl_deploy_objs)
+  elseif(S10_ISOLATED_PIN)
+    s10_pin_compile(rl_deploy_objs interface)
+  else()
+    s10_pin_compile(rl_deploy_objs)
   endif()
-  s10_pin_compile(rl_deploy)
 endif()
 
 set_source_files_properties(
   ${_s10_standalone_srcs}
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
 )
+
+add_executable(rl_deploy $<TARGET_OBJECTS:rl_deploy_objs>)
+set_target_properties(rl_deploy PROPERTIES LINKER_LANGUAGE CXX)
 
 add_library(onnxruntime SHARED IMPORTED)
 set_target_properties(onnxruntime PROPERTIES

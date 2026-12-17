@@ -1,11 +1,7 @@
 
 #pragma once
 
-#if defined(S10_SDK_INTERNAL_BUILD)
-#include <Eigen/Core>
-#else
 #include <Eigen/Dense>
-#endif
 #include "common_protocol_types.h"
 #include <iostream>
 #include <vector>
