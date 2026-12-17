@@ -129,6 +129,9 @@ add_subdirectory(interface)
 
 # 运行时路径设置
 string(APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,--disable-new-dtags")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  string(APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,--hash-style=gnu")
+endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_linker.cmake" OPTIONAL)
 if(COMMAND s10_prefer_fast_linker)
   s10_prefer_fast_linker(EXE)
@@ -239,6 +242,8 @@ elseif(_s10_sched_mode STREQUAL "8c")
     interface/user_command/ros_key_sub.cpp
   )
   set(_s10_grp_g3
+    interface/network/udp_server.cpp
+    interface/network/multi_pkt_frame.cpp
     interface/user_command/gamepad_interface.cpp
   )
   set(_s10_grp_g4
@@ -254,8 +259,6 @@ elseif(_s10_sched_mode STREQUAL "8c")
     interface/robot/hardware/ros_joints_cmd_pub.cpp
     interface/robot/hardware/s10_ros_runtime.cpp
     interface/user_command/dds_command_interface.cpp
-    interface/network/udp_server.cpp
-    interface/network/multi_pkt_frame.cpp
     interface/user_command/keyboard_interface.cpp
   )
 else()

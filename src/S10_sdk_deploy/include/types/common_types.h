@@ -5,13 +5,13 @@
 #include "common_protocol_types.h"
 #include <iostream>
 #include <vector>
-#include <deque>
-#include <map>
 #include <cmath>
 #include <memory>
 #include <thread>
 #include <algorithm>
 #if !defined(S10_SDK_INTERNAL_BUILD)
+#include <deque>
+#include <map>
 #include <iomanip>
 #include <sstream>
 #include <fstream>

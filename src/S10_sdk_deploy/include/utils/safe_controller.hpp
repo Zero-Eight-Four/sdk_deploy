@@ -31,6 +31,7 @@
 
 #include "robot_interface.h"
 #include "user_command_interface.h"
+#include <map>
 
 
 union RobotErrorState {

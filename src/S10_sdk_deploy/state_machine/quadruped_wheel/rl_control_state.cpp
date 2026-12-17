@@ -2,11 +2,12 @@
 #include "policy_runner_base.hpp"
 
 #include <chrono>
+#include <climits>
 #include <cstdlib>
 #include <ctime>
-#include <filesystem>
 #include <functional>
 #include <iostream>
+#include <stdexcept>
 
 namespace s10_internal {
 
@@ -62,10 +63,15 @@ RLControlState::RLControlState(const RobotName &robot_name, const std::string &s
                                std::shared_ptr<ControllerData> data_ptr)
     : StateBase(robot_name, state_name, data_ptr) {
     if (robot_name_ == RobotName::S10) {
-        namespace fs = std::filesystem;
-        fs::path base = fs::path(__FILE__).parent_path();
-        auto model_path = fs::canonical(base / ".." / ".." / "policy" / "policy.onnx");
-        s10_internal::CreateS10Policy("s10_policy", model_path.string(), s10_policy_, policy_ptr_);
+        const std::string file_path(__FILE__);
+        const std::size_t slash = file_path.rfind('/');
+        const std::string base = (slash == std::string::npos) ? std::string(".") : file_path.substr(0, slash);
+        const std::string raw_model_path = base + "/../../policy/policy.onnx";
+        char resolved[PATH_MAX];
+        if (!::realpath(raw_model_path.c_str(), resolved)) {
+            throw std::runtime_error("Model file not found: " + raw_model_path);
+        }
+        s10_internal::CreateS10Policy("s10_policy", std::string(resolved), s10_policy_, policy_ptr_);
     }
     if (!policy_ptr_) {
         std::cerr << "error policy" << std::endl;
