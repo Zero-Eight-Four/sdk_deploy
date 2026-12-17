@@ -17,8 +17,10 @@
 #include "dds_types.h"
 
 #if defined(S10_SDK_INTERNAL_BUILD)
-#include <rclcpp/publisher.hpp>
-#include <rclcpp/subscription.hpp>
+namespace rclcpp {
+class PublisherBase;
+class SubscriptionBase;
+}  // namespace rclcpp
 #else
 #include "basic_function.hpp"
 #endif
@@ -56,10 +58,17 @@ protected:
     double time_stamp_;
     float remain_bat;
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+    std::shared_ptr<rclcpp::PublisherBase> joint_cmd_pub_;
+    std::shared_ptr<rclcpp::SubscriptionBase> joint_data_sub_;
+    std::shared_ptr<rclcpp::SubscriptionBase> imu_data_sub_;
+    std::shared_ptr<rclcpp::SubscriptionBase> health_data_sub_;
+#else
     rclcpp::Publisher<drdds::msg::JointsDataCmd>::SharedPtr joint_cmd_pub_;
     rclcpp::Subscription<drdds::msg::JointsData>::SharedPtr joint_data_sub_;
     rclcpp::Subscription<drdds::msg::ImuData>::SharedPtr imu_data_sub_;
     rclcpp::Subscription<drdds::msg::BatteryData>::SharedPtr health_data_sub_;
+#endif
 
 #if defined(S10_SDK_INTERNAL_BUILD)
     void InitJointsEndpoints();

@@ -4,7 +4,7 @@
 
 namespace s10_internal {
 
-rclcpp::Subscription<drdds::msg::JointsData>::SharedPtr CreateJointsDataSubscription(
+std::shared_ptr<rclcpp::SubscriptionBase> CreateJointsDataSubscription(
     const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics,
     std::function<void(const drdds::msg::JointsData::SharedPtr)> cb) {
     return CreateTopicSubscription<drdds::msg::JointsData>(topics, "/JOINTS_DATA", std::move(cb));

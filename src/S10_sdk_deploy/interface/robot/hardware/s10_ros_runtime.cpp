@@ -2,6 +2,8 @@
 
 #include <rclcpp/executors.hpp>
 #include <rclcpp/node.hpp>
+#include <rclcpp/time.hpp>
+#include <rclcpp/utilities.hpp>
 
 namespace s10_internal {
 
@@ -20,6 +22,14 @@ void Spin(const std::shared_ptr<rclcpp::Node>& node) {
 
 void SpinSome(const std::shared_ptr<rclcpp::Node>& node) {
     rclcpp::spin_some(node);
+}
+
+double StampToSeconds(int32_t sec, uint32_t nanosec) {
+    return rclcpp::Time(sec, nanosec).seconds();
+}
+
+bool IsRosOk() {
+    return rclcpp::ok();
 }
 
 }  // namespace s10_internal

@@ -1,8 +1,6 @@
 #include "state_machine_base.h"
 #include "hardware/s10_ros_runtime.hpp"
 
-#include <rclcpp/utilities.hpp>
-
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -78,7 +76,7 @@ void StateMachineBase::RunThread() {
     set_timer.time_init(5);
     startTime = set_timer.get_start_time();
 
-    while (rclcpp::ok()) {
+    while (s10_internal::IsRosOk()) {
         if (set_timer.time_interrupt()) {
             ri_ptr_->RefreshRobotData();
 

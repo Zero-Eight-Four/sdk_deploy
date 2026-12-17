@@ -359,6 +359,7 @@ def _patch_rosidl_template_mod(mod, em_mod) -> None:
         mod._add_helper_functions(data)
         data["TEMPLATE"] = _fast_nested_expand_template
 
+        content = ""
         try:
             template_path = _fast_get_template_path(template_name)
             if interp.hooks:
@@ -370,6 +371,7 @@ def _patch_rosidl_template_mod(mod, em_mod) -> None:
             interp.string(template_content, template_path, locals=data)
             if interp.hooks:
                 interp.invoke("afterFile")
+            content = output.getvalue()
         except Exception as e:
             if os.path.exists(output_file):
                 os.remove(output_file)
@@ -379,10 +381,10 @@ def _patch_rosidl_template_mod(mod, em_mod) -> None:
             )
             raise
         finally:
-            mod.template_prefix_path.pop()
-
-        content = output.getvalue()
-        interp.shutdown()
+            try:
+                interp.shutdown()
+            finally:
+                mod.template_prefix_path.pop()
 
         if post_process_callback:
             content = post_process_callback(content)
@@ -1000,12 +1002,8 @@ def _run_adapt_wave0(
     for parent in {rp.parent for _, rp in pairs}:
         (out_dir / parent).mkdir(parents=True, exist_ok=True)
 
-    nworkers = min(max_workers, 4, len(pairs))
-    if nworkers <= 1 or len(pairs) < 4:
-        with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull):
-            for bp, rp in pairs:
-                convert_to_idl(bp, pkg_name, rp, out_dir)
-    else:
+    if pairs:
+        nworkers = max(1, min(max_workers, 4, len(pairs)))
         children: list[int] = []
         for wid in range(nworkers):
             pid = os.fork()

@@ -16,9 +16,9 @@
 #include "std_msgs/msg/string.hpp"
 
 #if defined(S10_SDK_INTERNAL_BUILD)
-#include <rclcpp/subscription.hpp>
 namespace rclcpp {
 class Node;
+class SubscriptionBase;
 }
 #else
 #include "rclcpp/rclcpp.hpp"
@@ -37,8 +37,13 @@ using namespace types;
 class DdsCommandInterface : public UserCommandInterface {
 private:
     std::shared_ptr<rclcpp::Node> node_;
+#if defined(S10_SDK_INTERNAL_BUILD)
+    std::shared_ptr<rclcpp::SubscriptionBase> steer_sub_;
+    std::shared_ptr<rclcpp::SubscriptionBase> key_sub_;
+#else
     rclcpp::Subscription<drdds::msg::Steer>::SharedPtr steer_sub_;
     rclcpp::Subscription<std_msgs::msg::String>::SharedPtr key_sub_;
+#endif
 
     std::mutex cmd_mutex_;
 

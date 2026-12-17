@@ -2,23 +2,24 @@
 #include "hardware/s10_ros_runtime.hpp"
 #include "basic_function.hpp"
 
-#include <rclcpp/time.hpp>
-
 #include <cstring>
 #include <functional>
 #include <iostream>
 
 namespace s10_internal {
 
-rclcpp::Publisher<drdds::msg::JointsDataCmd>::SharedPtr CreateJointsCmdPublisher(
+std::shared_ptr<rclcpp::PublisherBase> CreateJointsCmdPublisher(
     const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics);
-rclcpp::Subscription<drdds::msg::JointsData>::SharedPtr CreateJointsDataSubscription(
+void PublishJointsCmd(
+    const std::shared_ptr<rclcpp::PublisherBase>& pub,
+    const drdds::msg::JointsDataCmd& msg);
+std::shared_ptr<rclcpp::SubscriptionBase> CreateJointsDataSubscription(
     const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics,
     std::function<void(const drdds::msg::JointsData::SharedPtr)> cb);
-rclcpp::Subscription<drdds::msg::ImuData>::SharedPtr CreateImuDataSubscription(
+std::shared_ptr<rclcpp::SubscriptionBase> CreateImuDataSubscription(
     const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics,
     std::function<void(const drdds::msg::ImuData::SharedPtr)> cb);
-rclcpp::Subscription<drdds::msg::BatteryData>::SharedPtr CreateBatteryDataSubscription(
+std::shared_ptr<rclcpp::SubscriptionBase> CreateBatteryDataSubscription(
     const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics,
     std::function<void(const drdds::msg::BatteryData::SharedPtr)> cb);
 
@@ -168,7 +169,7 @@ void DdsInterface::ResetJointError() {
             msg.data.joints_data[i].control_word = control_word[j];
         }
         std::cout << "ResetJointError publish!! \n" << std::endl;
-        joint_cmd_pub_->publish(msg);
+        s10_internal::PublishJointsCmd(joint_cmd_pub_, msg);
         usleep(10 * 1000);
     }
 }
@@ -187,7 +188,7 @@ void DdsInterface::SetJointCommand(Eigen::Matrix<float, Eigen::Dynamic, 5> input
         msg.data.joints_data[i].control_word = kIndexMotorControl;
     }
     std::cout << "SetJointCommand publish!! \n" << std::endl;
-    joint_cmd_pub_->publish(msg);
+    s10_internal::PublishJointsCmd(joint_cmd_pub_, msg);
 }
 
 VecXf DdsInterface::GetMotorTemperture() { return motor_temperture_; }
@@ -209,14 +210,14 @@ void DdsInterface::Handler(const drdds::msg::JointsData::SharedPtr msg) {
         driver_status_[i] = msg->data.joints_data[i].status_word;
         joint_data_id_[i] = uint16_t(run_cnt_);
     }
-    ri_ts_ = rclcpp::Time(msg->header.stamp).seconds();
+    ri_ts_ = s10_internal::StampToSeconds(msg->header.stamp.sec, msg->header.stamp.nanosec);
 }
 
 void DdsInterface::HandlerIMU(const drdds::msg::ImuData::SharedPtr msg) {
     rpy_ = Vec3f(Deg2Rad(msg->data.roll), Deg2Rad(msg->data.pitch), Deg2Rad(msg->data.yaw));
     acc_ << msg->data.acc_x, msg->data.acc_y, msg->data.acc_z;
     omega_body_ << msg->data.omega_x, msg->data.omega_y, msg->data.omega_z;
-    imu_ts_ = rclcpp::Time(msg->header.stamp).seconds();
+    imu_ts_ = s10_internal::StampToSeconds(msg->header.stamp.sec, msg->header.stamp.nanosec);
 }
 
 void DdsInterface::HandlerHealth(const drdds::msg::BatteryData::SharedPtr msg) {

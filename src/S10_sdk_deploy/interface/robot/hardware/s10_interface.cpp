@@ -5,6 +5,14 @@
 #include <cstring>
 #include <iostream>
 
+namespace s10_internal {
+
+void PublishJointsCmd(
+    const std::shared_ptr<rclcpp::PublisherBase>& pub,
+    const drdds::msg::JointsDataCmd& msg);
+
+}  // namespace s10_internal
+
 void S10Interface::ResetPositionOffset() {
     std::memset(data_updated_, 0, dof_num_ * sizeof(bool));
     this->SetJointCommand(MatXf::Zero(dof_num_, 5));
@@ -103,7 +111,7 @@ void S10Interface::SetJointCommand(Eigen::Matrix<float, Eigen::Dynamic, 5> input
         msg.data.joints_data[i].kd = input(i, 2);
         msg.data.joints_data[i].control_word = kIndexMotorControl;
     }
-    joint_cmd_pub_->publish(msg);
+    s10_internal::PublishJointsCmd(joint_cmd_pub_, msg);
 }
 
 namespace s10_internal {

@@ -73,6 +73,20 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/fast_ament_configure.cmake")
 fast_ament_templates_begin()
 find_package(ament_cmake REQUIRED)
 fast_ament_templates_end()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.20.0")
+  macro(normalize_path var path)
+    set(_s10_np_in "${path}")
+    if("${_s10_np_in}" STREQUAL "" OR "${_s10_np_in}" MATCHES ";")
+      message(FATAL_ERROR "normalize_path() the path '${path}' must neither be empty nor contain semicolons")
+    endif()
+    cmake_path(SET _s10_np_out NORMALIZE "${_s10_np_in}")
+    if(_s10_np_out MATCHES "^(.+)/$")
+      set(${var} "${CMAKE_MATCH_1}")
+    else()
+      set(${var} "${_s10_np_out}")
+    endif()
+  endmacro()
+endif()
 fast_ament_package_xml()
 
 if(COMMAND ament_libraries_deduplicate AND NOT COMMAND _ament_libraries_deduplicate)
@@ -157,8 +171,6 @@ elseif(_s10_total_jobs GREATER_EQUAL 6)
 endif()
 
 set(_s10_standalone_srcs
-  run_policy/s10_policy_runner.cpp
-  state_machine/parameters/s10_control_parameters.cpp
   run_policy/s10_policy_gains.cpp
 )
 
@@ -174,9 +186,9 @@ set(_s10_state_core_srcs
 )
 
 if(_s10_sched_mode STREQUAL "het44")
-  # RK3588 4xA76 + 4xA55 heterogeneous LPT: 5 big-core pinned groups (heavy ROS/JSON/DDS)
-  # + 3 unpinned little-core groups + standalone files so all 8 cores run from t=0.
-  set(_s10_grp_order big_g0 big_g1 big_g2 big_g3 big_g4 lit_g0 lit_g1 lit_g2)
+  # RK3588 4xA76 + 4xA55 heterogeneous LPT: 4 big-core pinned groups (ZERO A76 queuing)
+  # + 3 little-core groups pinned away from interrupt-heavy CPU0 + standalone gains.
+  set(_s10_grp_order big_g0 big_g1 big_g2 big_g3 lit_g0 lit_g1 lit_g2)
   set(_s10_grp_big_g0
     interface/robot/hardware/ros_battery_data_sub.cpp
     interface/robot/hardware/ros_joints_data_sub.cpp
@@ -187,95 +199,93 @@ if(_s10_sched_mode STREQUAL "het44")
   )
   set(_s10_grp_big_g2
     interface/user_command/ros_key_sub.cpp
-    interface/user_command/dds_command_interface.cpp
     interface/robot/hardware/ros_joints_cmd_pub.cpp
+    interface/robot/hardware/s10_ros_runtime.cpp
   )
   set(_s10_grp_big_g3
+    run_policy/s10_policy_runner.cpp
     interface/user_command/gamepad_interface.cpp
   )
-  set(_s10_grp_big_g4
-    interface/robot/hardware/dds_interface.cpp
-  )
   set(_s10_grp_lit_g0
+    interface/robot/hardware/dds_interface.cpp
     interface/robot/hardware/s10_interface.cpp
-    main.cpp
-    state_machine/quadruped_wheel/qw_state_machine.cpp
-    state_machine/state_machine_base.cpp
-    include/utils/safe_controller.cpp
+    state_machine/parameters/s10_control_parameters.cpp
   )
   set(_s10_grp_lit_g1
-    state_machine/quadruped_wheel/idle_state.cpp
-    state_machine/quadruped_wheel/joint_damping_state.cpp
-    state_machine/quadruped_wheel/liedown_state.cpp
-    state_machine/quadruped_wheel/standup_state.cpp
+    ${_s10_state_core_srcs}
     state_machine/quadruped_wheel/rl_control_state.cpp
   )
   set(_s10_grp_lit_g2
-    interface/robot/hardware/s10_ros_runtime.cpp
-    interface/user_command/keyboard_interface.cpp
+    interface/user_command/dds_command_interface.cpp
     interface/network/udp_server.cpp
     interface/network/multi_pkt_frame.cpp
+    interface/user_command/keyboard_interface.cpp
   )
 elseif(_s10_sched_mode STREQUAL "8c")
-  # Homogeneous 8-core zero-collision LPT: 7 Unity groups (g0..g6) + 8th slot executes
-  # interface.a -> runner -> ctrl -> gains so all 8 cores finish tightly clustered.
-  set(_s10_grp_order g0 g1 g2 g3 g4 g5 g6)
+  # Homogeneous 8-core uncontested pure-O3 LPT: 1 Eigen parse (g0), each heavy ROS sub + gamepad on its own core.
+  set(_s10_grp_order g0 g1 g2 g3 g4 g5 g6 g7)
   set(_s10_grp_g0
     interface/robot/hardware/dds_interface.cpp
     interface/robot/hardware/s10_interface.cpp
     ${_s10_state_core_srcs}
     state_machine/quadruped_wheel/rl_control_state.cpp
+    state_machine/parameters/s10_control_parameters.cpp
+    run_policy/s10_policy_runner.cpp
   )
   set(_s10_grp_g1
-    interface/user_command/ros_key_sub.cpp
-    interface/user_command/dds_command_interface.cpp
+    interface/robot/hardware/ros_battery_data_sub.cpp
   )
   set(_s10_grp_g2
-    interface/robot/hardware/ros_joints_cmd_pub.cpp
-    interface/robot/hardware/ros_joints_data_sub.cpp
+    interface/user_command/ros_key_sub.cpp
   )
   set(_s10_grp_g3
     interface/user_command/gamepad_interface.cpp
-    interface/network/udp_server.cpp
-    interface/network/multi_pkt_frame.cpp
   )
   set(_s10_grp_g4
-    interface/robot/hardware/ros_imu_data_sub.cpp
-    interface/robot/hardware/s10_ros_runtime.cpp
+    interface/user_command/ros_steer_sub.cpp
   )
   set(_s10_grp_g5
-    interface/robot/hardware/ros_battery_data_sub.cpp
-    interface/user_command/keyboard_interface.cpp
-  )
-  set(_s10_grp_g6
-    interface/user_command/ros_steer_sub.cpp
-  )
-else()
-  # 4-core/2-core rebalanced pure-O3 header-separated LPT groups (bat <-> steer equalizes g0/g1).
-  set(_s10_grp_order g0 g1 g2 g3)
-  set(_s10_grp_g0
-    interface/user_command/ros_steer_sub.cpp
-    interface/robot/hardware/ros_joints_data_sub.cpp
     interface/robot/hardware/ros_imu_data_sub.cpp
   )
-  set(_s10_grp_g1
+  set(_s10_grp_g6
+    interface/robot/hardware/ros_joints_data_sub.cpp
+  )
+  set(_s10_grp_g7
     interface/robot/hardware/ros_joints_cmd_pub.cpp
+    interface/robot/hardware/s10_ros_runtime.cpp
+    interface/user_command/dds_command_interface.cpp
+    interface/network/udp_server.cpp
+    interface/network/multi_pkt_frame.cpp
+    interface/user_command/keyboard_interface.cpp
+  )
+else()
+  # 4-core/2-core balanced pure-O3 header-separated LPT groups (gamepad_interface LAST in g3).
+  set(_s10_grp_order g0 g1 g2 g3)
+  set(_s10_grp_g0
     interface/robot/hardware/ros_battery_data_sub.cpp
-    interface/user_command/ros_key_sub.cpp
+    interface/robot/hardware/ros_joints_data_sub.cpp
+    interface/robot/hardware/ros_joints_cmd_pub.cpp
+  )
+  set(_s10_grp_g1
+    interface/robot/hardware/ros_imu_data_sub.cpp
+    interface/user_command/ros_steer_sub.cpp
     interface/robot/hardware/s10_ros_runtime.cpp
   )
   set(_s10_grp_g2
-    interface/user_command/gamepad_interface.cpp
+    interface/user_command/ros_key_sub.cpp
+    run_policy/s10_policy_runner.cpp
     interface/user_command/dds_command_interface.cpp
-    interface/user_command/keyboard_interface.cpp
     interface/network/udp_server.cpp
     interface/network/multi_pkt_frame.cpp
+    interface/user_command/keyboard_interface.cpp
   )
   set(_s10_grp_g3
     interface/robot/hardware/dds_interface.cpp
     interface/robot/hardware/s10_interface.cpp
     ${_s10_state_core_srcs}
     state_machine/quadruped_wheel/rl_control_state.cpp
+    state_machine/parameters/s10_control_parameters.cpp
+    interface/user_command/gamepad_interface.cpp
   )
 endif()
 
@@ -320,12 +330,9 @@ if(_s10_use_unity)
       "${_s10_unity_dir}/unity_big_g1_cxx.cxx"
       "${_s10_unity_dir}/unity_big_g2_cxx.cxx"
       "${_s10_unity_dir}/unity_big_g3_cxx.cxx"
-      "${_s10_unity_dir}/unity_lit_g2_cxx.cxx"
-      run_policy/s10_policy_runner.cpp
       "${_s10_unity_dir}/unity_lit_g0_cxx.cxx"
       "${_s10_unity_dir}/unity_lit_g1_cxx.cxx"
-      "${_s10_unity_dir}/unity_big_g4_cxx.cxx"
-      state_machine/parameters/s10_control_parameters.cpp
+      "${_s10_unity_dir}/unity_lit_g2_cxx.cxx"
       run_policy/s10_policy_gains.cpp
     )
   else()
@@ -339,6 +346,17 @@ endif()
 
 set_target_properties(rl_deploy_objs PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_definitions(rl_deploy_objs PRIVATE S10_SDK_INTERNAL_BUILD=1)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND EXISTS "/proc/meminfo")
+  file(READ "/proc/meminfo" _s10_meminfo)
+  if(_s10_meminfo MATCHES "MemTotal:[ \t]+([0-9]+)[ \t]+kB")
+    set(_s10_mem_kb "${CMAKE_MATCH_1}")
+    if(_s10_mem_kb GREATER_EQUAL 14000000)
+      target_compile_options(rl_deploy_objs PRIVATE "--param=ggc-min-expand=100" "--param=ggc-min-heapsize=262144")
+    elseif(_s10_mem_kb GREATER_EQUAL 7000000)
+      target_compile_options(rl_deploy_objs PRIVATE "--param=ggc-min-expand=100" "--param=ggc-min-heapsize=196608")
+    endif()
+  endif()
+endif()
 ament_target_dependencies(rl_deploy_objs
   rclcpp
   std_msgs
@@ -347,7 +365,11 @@ ament_target_dependencies(rl_deploy_objs
 
 if(S10_TASKSET_PREFIX AND CMAKE_GENERATOR STREQUAL "Unix Makefiles")
   if(_s10_sched_mode STREQUAL "het44")
-    set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/unity_big_,$@),$(strip ${S10_TASKSET_PREFIX}))")
+    if(S10_LITTLE_TASKSET_PREFIX)
+      set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/unity_big_,$@),$(strip ${S10_TASKSET_PREFIX}),$(if $(findstring /Unity/unity_lit_,$@),$(strip ${S10_LITTLE_TASKSET_PREFIX})))")
+    else()
+      set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/unity_big_,$@),$(strip ${S10_TASKSET_PREFIX}))")
+    endif()
     s10_pin_compile(rl_deploy_objs)
   elseif(BIG_CORE_COUNT GREATER 0)
     set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/,$@),$(strip ${S10_TASKSET_PREFIX}))")

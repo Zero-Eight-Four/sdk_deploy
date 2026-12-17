@@ -4,7 +4,7 @@
 
 namespace s10_internal {
 
-rclcpp::Subscription<drdds::msg::Steer>::SharedPtr CreateSteerSubscription(
+std::shared_ptr<rclcpp::SubscriptionBase> CreateSteerSubscription(
     const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics,
     std::function<void(const drdds::msg::Steer::SharedPtr)> cb) {
     return CreateTopicSubscription<drdds::msg::Steer>(topics, "/STEER", std::move(cb));
