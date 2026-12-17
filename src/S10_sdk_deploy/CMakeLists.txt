@@ -213,9 +213,16 @@ if(_s10_sched_mode STREQUAL "het44")
     interface/robot/hardware/dds_interface.cpp
     interface/robot/hardware/s10_interface.cpp
     state_machine/parameters/s10_control_parameters.cpp
+    state_machine/quadruped_wheel/idle_state.cpp
+    state_machine/quadruped_wheel/liedown_state.cpp
+    state_machine/quadruped_wheel/standup_state.cpp
   )
   set(_s10_grp_lit_g1
-    ${_s10_state_core_srcs}
+    main.cpp
+    state_machine/quadruped_wheel/qw_state_machine.cpp
+    state_machine/state_machine_base.cpp
+    include/utils/safe_controller.cpp
+    state_machine/quadruped_wheel/joint_damping_state.cpp
     state_machine/quadruped_wheel/rl_control_state.cpp
   )
   set(_s10_grp_lit_g2
@@ -356,7 +363,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND EXISTS "/proc/meminfo")
     if(_s10_mem_kb GREATER_EQUAL 14000000)
       target_compile_options(rl_deploy_objs PRIVATE "--param=ggc-min-expand=100" "--param=ggc-min-heapsize=262144")
     elseif(_s10_mem_kb GREATER_EQUAL 7000000)
-      target_compile_options(rl_deploy_objs PRIVATE "--param=ggc-min-expand=100" "--param=ggc-min-heapsize=196608")
+      target_compile_options(rl_deploy_objs PRIVATE "--param=ggc-min-expand=100" "--param=ggc-min-heapsize=131072")
     endif()
   endif()
 endif()
