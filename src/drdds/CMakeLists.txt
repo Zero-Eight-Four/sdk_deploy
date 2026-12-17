@@ -11,10 +11,6 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_linker.cmake" OPTIONAL)
 if(COMMAND s10_prefer_fast_linker)
   s10_prefer_fast_linker(SHARED MODULE)
 endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,--hash-style=gnu")
-  string(APPEND CMAKE_MODULE_LINKER_FLAGS " -Wl,--hash-style=gnu")
-endif()
 
 # Default to C99
 if(NOT CMAKE_C_STANDARD)

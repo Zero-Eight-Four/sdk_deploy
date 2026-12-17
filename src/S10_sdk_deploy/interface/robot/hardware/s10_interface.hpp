@@ -70,7 +70,7 @@ public:
 
 public:
     S10Interface(const std::string &robot_name) : DdsInterface(robot_name, 16) {
-        battery_data_.resize(2 * BATTERY_DATA_SIZE);
+        battery_data_.resize(2 * interface::BATTERY_DATA_SIZE);
 
         float init_pos_offset[16] = 
                             {-35, -145, 156, 0.,

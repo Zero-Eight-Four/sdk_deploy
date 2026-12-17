@@ -129,9 +129,6 @@ add_subdirectory(interface)
 
 # 运行时路径设置
 string(APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,--disable-new-dtags")
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  string(APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,--hash-style=gnu")
-endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/s10_linker.cmake" OPTIONAL)
 if(COMMAND s10_prefer_fast_linker)
   s10_prefer_fast_linker(EXE)
@@ -212,7 +209,6 @@ if(_s10_sched_mode STREQUAL "het44")
   set(_s10_grp_lit_g0
     interface/robot/hardware/dds_interface.cpp
     interface/robot/hardware/s10_interface.cpp
-    state_machine/parameters/s10_control_parameters.cpp
     state_machine/quadruped_wheel/idle_state.cpp
     state_machine/quadruped_wheel/liedown_state.cpp
     state_machine/quadruped_wheel/standup_state.cpp
@@ -230,6 +226,9 @@ if(_s10_sched_mode STREQUAL "het44")
     interface/network/udp_server.cpp
     interface/network/multi_pkt_frame.cpp
     interface/user_command/keyboard_interface.cpp
+  )
+  list(APPEND _s10_standalone_srcs
+    state_machine/parameters/s10_control_parameters.cpp
   )
 elseif(_s10_sched_mode STREQUAL "8c")
   # Homogeneous 8-core uncontested pure-O3 LPT: 1 Eigen parse (g0), each heavy ROS sub + gamepad on its own core.
@@ -343,6 +342,7 @@ if(_s10_use_unity)
       "${_s10_unity_dir}/unity_lit_g0_cxx.cxx"
       "${_s10_unity_dir}/unity_lit_g1_cxx.cxx"
       "${_s10_unity_dir}/unity_lit_g2_cxx.cxx"
+      state_machine/parameters/s10_control_parameters.cpp
       run_policy/s10_policy_gains.cpp
     )
   else()
@@ -376,7 +376,7 @@ ament_target_dependencies(rl_deploy_objs
 if(S10_TASKSET_PREFIX AND CMAKE_GENERATOR STREQUAL "Unix Makefiles")
   if(_s10_sched_mode STREQUAL "het44")
     if(S10_LITTLE_TASKSET_PREFIX)
-      set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/unity_big_,$@),$(strip ${S10_TASKSET_PREFIX}),$(if $(findstring /Unity/unity_lit_,$@),$(strip ${S10_LITTLE_TASKSET_PREFIX})))")
+      set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/unity_big_,$@),$(strip ${S10_TASKSET_PREFIX}),$(if $(or $(findstring /Unity/unity_lit_,$@),$(findstring s10_control_parameters,$@)),$(strip ${S10_LITTLE_TASKSET_PREFIX})))")
     else()
       set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/unity_big_,$@),$(strip ${S10_TASKSET_PREFIX}))")
     endif()

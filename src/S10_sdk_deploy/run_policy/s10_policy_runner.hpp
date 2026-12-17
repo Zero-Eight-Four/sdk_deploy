@@ -18,6 +18,7 @@
 #include <cmath>
 #include <utility>
 #if !defined(S10_SDK_INTERNAL_BUILD)
+#include "s10_policy_gains.hpp"
 #include <stdexcept>
 #include <unordered_map>
 #endif
@@ -133,8 +134,10 @@ public:
 
         // 加载模型
         session_ = Ort::Session(env_, policy_path_.c_str(), session_options_);
-        kp_ = Vec4f(80, 80, 80, 0.).replicate(4, 1);
-        kd_ = Vec4f(2, 2, 2, 0.8).replicate(4, 1);
+        // Default RL policy kp/kd gains live in run_policy/s10_policy_gains.cpp (Single Source of Truth).
+        const auto& gains = s10_policy::GetS10PolicyGains();
+        kp_ = Vec4f(gains.kp[0], gains.kp[1], gains.kp[2], gains.kp[3]).replicate(4, 1);
+        kd_ = Vec4f(gains.kd[0], gains.kd[1], gains.kd[2], gains.kd[3]).replicate(4, 1);
         
         robot2policy_idx = generate_permutation(robot_order, policy_order);
         policy2robot_idx = generate_permutation(policy_order, robot_order);
