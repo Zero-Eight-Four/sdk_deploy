@@ -2,33 +2,59 @@
 #include "hardware/s10_ros_runtime.hpp"
 #include "basic_function.hpp"
 
-#include <rclcpp/node_interfaces/node_topics_interface.hpp>
-#include <rclcpp/publisher_factory.hpp>
-#include <rclcpp/subscription_factory.hpp>
 #include <rclcpp/time.hpp>
 
 #include <cstring>
+#include <functional>
 #include <iostream>
+
+namespace s10_internal {
+
+rclcpp::Publisher<drdds::msg::JointsDataCmd>::SharedPtr CreateJointsCmdPublisher(
+    const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics);
+rclcpp::Subscription<drdds::msg::JointsData>::SharedPtr CreateJointsDataSubscription(
+    const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics,
+    std::function<void(const drdds::msg::JointsData::SharedPtr)> cb);
+rclcpp::Subscription<drdds::msg::ImuData>::SharedPtr CreateImuDataSubscription(
+    const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics,
+    std::function<void(const drdds::msg::ImuData::SharedPtr)> cb);
+rclcpp::Subscription<drdds::msg::BatteryData>::SharedPtr CreateBatteryDataSubscription(
+    const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics,
+    std::function<void(const drdds::msg::BatteryData::SharedPtr)> cb);
+
+}  // namespace s10_internal
+
+namespace interface {
+
+RobotInterface::RobotInterface(const std::string& robot_name, int dof_num)
+    : robot_name_(robot_name), dof_num_(dof_num) {
+    start_flag_ = true;
+    joint_cmd_ = Eigen::Matrix<float, Eigen::Dynamic, 5>::Zero(dof_num_, 5);
+    node_ = s10_internal::CreateNode("rl_deploy");
+}
+
+RobotInterface::~RobotInterface() = default;
+
+}  // namespace interface
 
 void DdsInterface::InitJointsEndpoints() {
     auto topics = s10_internal::GetTopicsInterface(node_);
+    joint_cmd_pub_ = s10_internal::CreateJointsCmdPublisher(topics);
+    joint_data_sub_ = s10_internal::CreateJointsDataSubscription(
+        topics,
+        [this](const drdds::msg::JointsData::SharedPtr msg) { this->Handler(msg); });
+}
 
-    rclcpp::PublisherOptions pub_opts;
-    auto pub_factory = rclcpp::create_publisher_factory<
-        drdds::msg::JointsDataCmd, std::allocator<void>,
-        rclcpp::Publisher<drdds::msg::JointsDataCmd>>(pub_opts);
-    auto pub_base = topics->create_publisher("/JOINTS_CMD", pub_factory, rclcpp::QoS(10));
-    topics->add_publisher(pub_base, pub_opts.callback_group);
-    joint_cmd_pub_ = std::dynamic_pointer_cast<rclcpp::Publisher<drdds::msg::JointsDataCmd>>(pub_base);
+void DdsInterface::InitImuSubscription() {
+    imu_data_sub_ = s10_internal::CreateImuDataSubscription(
+        s10_internal::GetTopicsInterface(node_),
+        [this](const drdds::msg::ImuData::SharedPtr msg) { this->HandlerIMU(msg); });
+}
 
-    rclcpp::SubscriptionOptions sub_opts;
-    auto msg_mem = rclcpp::message_memory_strategy::MessageMemoryStrategy<drdds::msg::JointsData>::create_default();
-    auto sub_factory = rclcpp::create_subscription_factory<drdds::msg::JointsData>(
-        [this](const drdds::msg::JointsData::SharedPtr msg) { this->Handler(msg); },
-        sub_opts, msg_mem);
-    auto sub_base = topics->create_subscription("/JOINTS_DATA", sub_factory, rclcpp::QoS(10));
-    topics->add_subscription(sub_base, sub_opts.callback_group);
-    joint_data_sub_ = std::dynamic_pointer_cast<rclcpp::Subscription<drdds::msg::JointsData>>(sub_base);
+void DdsInterface::InitBatterySubscription() {
+    health_data_sub_ = s10_internal::CreateBatteryDataSubscription(
+        s10_internal::GetTopicsInterface(node_),
+        [this](const drdds::msg::BatteryData::SharedPtr msg) { this->HandlerHealth(msg); });
 }
 
 bool DdsInterface::IsDataUpdatedFinished() {
@@ -184,4 +210,17 @@ void DdsInterface::Handler(const drdds::msg::JointsData::SharedPtr msg) {
         joint_data_id_[i] = uint16_t(run_cnt_);
     }
     ri_ts_ = rclcpp::Time(msg->header.stamp).seconds();
+}
+
+void DdsInterface::HandlerIMU(const drdds::msg::ImuData::SharedPtr msg) {
+    rpy_ = Vec3f(Deg2Rad(msg->data.roll), Deg2Rad(msg->data.pitch), Deg2Rad(msg->data.yaw));
+    acc_ << msg->data.acc_x, msg->data.acc_y, msg->data.acc_z;
+    omega_body_ << msg->data.omega_x, msg->data.omega_y, msg->data.omega_z;
+    imu_ts_ = rclcpp::Time(msg->header.stamp).seconds();
+}
+
+void DdsInterface::HandlerHealth(const drdds::msg::BatteryData::SharedPtr msg) {
+    battery_data_[0] = uint8_t(msg->data[0].battery_level);
+    remain_bat = battery_data_[0] / 100;
+    battery_info_[0].battery_level = msg->data[0].battery_level;
 }

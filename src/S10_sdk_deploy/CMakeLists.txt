@@ -152,42 +152,49 @@ if(COMMAND s10_detect_big_cores)
 endif()
 
 if(_s10_jobs GREATER_EQUAL 6)
-  # 8-core LPT order (heaviest Unity groups first: max ~11.3s, all 8 cores <= 11.3s)
+  # 8-core LPT order (g5=8.84s, g6=8.67s, g3=8.56s, g1=8.42s, g2=8.12s, g4=8.11s, g0=7.89s, g7=7.18s)
   set(S10_RL_DEPLOY_SOURCES
-    interface/robot/hardware/dds_joints_endpoints.cpp
-    interface/robot/hardware/s10_interface.cpp
-    interface/user_command/dds_cmd_key_sub.cpp
-    interface/robot/hardware/dds_imu_sub.cpp
-    interface/robot/hardware/dds_battery_sub.cpp
+    interface/user_command/ros_key_sub.cpp
+    interface/user_command/dds_command_interface.cpp
     interface/robot/hardware/s10_ros_runtime.cpp
+    interface/user_command/gamepad_interface.cpp
+    interface/robot/hardware/ros_battery_data_sub.cpp
+    interface/robot/hardware/ros_joints_data_sub.cpp
+    interface/robot/hardware/ros_imu_data_sub.cpp
+    interface/user_command/ros_steer_sub.cpp
+    interface/robot/hardware/ros_joints_cmd_pub.cpp
+    interface/robot/hardware/dds_interface.cpp
+    interface/robot/hardware/s10_interface.cpp
     interface/user_command/keyboard_interface.cpp
     interface/network/udp_server.cpp
     interface/network/multi_pkt_frame.cpp
     main.cpp
     state_machine/quadruped_wheel/qw_state_machine.cpp
     state_machine/state_machine_base.cpp
+    include/utils/safe_controller.cpp
     state_machine/quadruped_wheel/idle_state.cpp
     state_machine/quadruped_wheel/joint_damping_state.cpp
-    interface/user_command/dds_cmd_steer_sub.cpp
-    interface/user_command/gamepad_interface.cpp
-    state_machine/quadruped_wheel/rl_control_state.cpp
-    include/utils/safe_controller.cpp
-    state_machine/quadruped_wheel/standup_state.cpp
     state_machine/quadruped_wheel/liedown_state.cpp
+    state_machine/quadruped_wheel/standup_state.cpp
+    state_machine/quadruped_wheel/rl_control_state.cpp
     run_policy/s10_policy_runner.cpp
     state_machine/parameters/s10_control_parameters.cpp
     run_policy/s10_policy_gains.cpp
   )
 else()
-  # 4-core asymmetric LPT order (g0=16.8s, g1=15.7s, g3=14.3s, g2=9.8s + runner 4.4s + ctrl 1.8s)
+  # 4-core asymmetric LPT order (g1=14.78s, g2=12.98s, g0=12.70s, g3=8.60s + runner 4.17s + ctrl 1.81s)
   set(S10_RL_DEPLOY_SOURCES
-    interface/robot/hardware/dds_joints_endpoints.cpp
-    interface/robot/hardware/dds_imu_sub.cpp
+    interface/robot/hardware/ros_battery_data_sub.cpp
+    interface/user_command/ros_steer_sub.cpp
+    interface/user_command/ros_key_sub.cpp
+    interface/robot/hardware/dds_interface.cpp
     interface/robot/hardware/s10_interface.cpp
-    interface/user_command/dds_cmd_steer_sub.cpp
-    interface/user_command/dds_cmd_key_sub.cpp
     interface/robot/hardware/s10_ros_runtime.cpp
+    interface/user_command/dds_command_interface.cpp
     interface/user_command/gamepad_interface.cpp
+    interface/robot/hardware/ros_joints_cmd_pub.cpp
+    interface/robot/hardware/ros_joints_data_sub.cpp
+    interface/robot/hardware/ros_imu_data_sub.cpp
     interface/user_command/keyboard_interface.cpp
     interface/network/udp_server.cpp
     interface/network/multi_pkt_frame.cpp
@@ -200,7 +207,6 @@ else()
     state_machine/quadruped_wheel/liedown_state.cpp
     state_machine/quadruped_wheel/standup_state.cpp
     state_machine/quadruped_wheel/rl_control_state.cpp
-    interface/robot/hardware/dds_battery_sub.cpp
     run_policy/s10_policy_runner.cpp
     state_machine/parameters/s10_control_parameters.cpp
     run_policy/s10_policy_gains.cpp
@@ -211,7 +217,9 @@ add_executable(rl_deploy ${S10_RL_DEPLOY_SOURCES})
 target_compile_definitions(rl_deploy PRIVATE S10_SDK_INTERNAL_BUILD=1)
 
 if(S10_TASKSET_PREFIX AND CMAKE_GENERATOR STREQUAL "Unix Makefiles")
-  set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/,$@)$(findstring s10_policy_runner,$@),$(strip ${S10_TASKSET_PREFIX}))")
+  if(BIG_CORE_COUNT GREATER 0)
+    set(S10_TASKSET_PREFIX "$(if $(findstring /Unity/,$@),$(strip ${S10_TASKSET_PREFIX}))")
+  endif()
   s10_pin_compile(rl_deploy)
 endif()
 
@@ -221,19 +229,19 @@ if((NOT DEFINED CMAKE_UNITY_BUILD OR CMAKE_UNITY_BUILD) AND CMAKE_VERSION VERSIO
     UNITY_BUILD_MODE GROUP
   )
   if(_s10_jobs GREATER_EQUAL 6)
-    set_source_files_properties(interface/robot/hardware/dds_joints_endpoints.cpp interface/robot/hardware/s10_interface.cpp PROPERTIES UNITY_GROUP "g0")
-    set_source_files_properties(interface/user_command/dds_cmd_key_sub.cpp PROPERTIES UNITY_GROUP "g4")
-    set_source_files_properties(interface/robot/hardware/dds_imu_sub.cpp PROPERTIES UNITY_GROUP "g1")
-    set_source_files_properties(interface/robot/hardware/dds_battery_sub.cpp PROPERTIES UNITY_GROUP "g2")
-    set_source_files_properties(interface/robot/hardware/s10_ros_runtime.cpp interface/user_command/keyboard_interface.cpp interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/joint_damping_state.cpp PROPERTIES UNITY_GROUP "g7")
-    set_source_files_properties(interface/user_command/dds_cmd_steer_sub.cpp PROPERTIES UNITY_GROUP "g3")
-    set_source_files_properties(interface/user_command/gamepad_interface.cpp PROPERTIES UNITY_GROUP "g5")
-    set_source_files_properties(state_machine/quadruped_wheel/rl_control_state.cpp include/utils/safe_controller.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/liedown_state.cpp PROPERTIES UNITY_GROUP "g6")
+    set_source_files_properties(interface/user_command/ros_key_sub.cpp interface/user_command/dds_command_interface.cpp PROPERTIES UNITY_GROUP "g5")
+    set_source_files_properties(interface/robot/hardware/s10_ros_runtime.cpp interface/user_command/gamepad_interface.cpp PROPERTIES UNITY_GROUP "g6")
+    set_source_files_properties(interface/robot/hardware/ros_battery_data_sub.cpp PROPERTIES UNITY_GROUP "g3")
+    set_source_files_properties(interface/robot/hardware/ros_joints_data_sub.cpp PROPERTIES UNITY_GROUP "g1")
+    set_source_files_properties(interface/robot/hardware/ros_imu_data_sub.cpp PROPERTIES UNITY_GROUP "g2")
+    set_source_files_properties(interface/user_command/ros_steer_sub.cpp PROPERTIES UNITY_GROUP "g4")
+    set_source_files_properties(interface/robot/hardware/ros_joints_cmd_pub.cpp interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp PROPERTIES UNITY_GROUP "g0")
+    set_source_files_properties(interface/user_command/keyboard_interface.cpp interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp include/utils/safe_controller.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/joint_damping_state.cpp state_machine/quadruped_wheel/liedown_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/rl_control_state.cpp PROPERTIES UNITY_GROUP "g7")
   else()
-    set_source_files_properties(interface/robot/hardware/dds_joints_endpoints.cpp interface/robot/hardware/dds_imu_sub.cpp interface/robot/hardware/s10_interface.cpp PROPERTIES UNITY_GROUP "g0")
-    set_source_files_properties(interface/user_command/dds_cmd_steer_sub.cpp interface/user_command/dds_cmd_key_sub.cpp interface/robot/hardware/s10_ros_runtime.cpp PROPERTIES UNITY_GROUP "g1")
-    set_source_files_properties(interface/user_command/gamepad_interface.cpp interface/user_command/keyboard_interface.cpp interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp include/utils/safe_controller.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/joint_damping_state.cpp state_machine/quadruped_wheel/liedown_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/rl_control_state.cpp PROPERTIES UNITY_GROUP "g3")
-    set_source_files_properties(interface/robot/hardware/dds_battery_sub.cpp PROPERTIES UNITY_GROUP "g2")
+    set_source_files_properties(interface/robot/hardware/ros_battery_data_sub.cpp interface/user_command/ros_steer_sub.cpp interface/user_command/ros_key_sub.cpp PROPERTIES UNITY_GROUP "g1")
+    set_source_files_properties(interface/robot/hardware/dds_interface.cpp interface/robot/hardware/s10_interface.cpp interface/robot/hardware/s10_ros_runtime.cpp interface/user_command/dds_command_interface.cpp interface/user_command/gamepad_interface.cpp PROPERTIES UNITY_GROUP "g2")
+    set_source_files_properties(interface/robot/hardware/ros_joints_cmd_pub.cpp interface/robot/hardware/ros_joints_data_sub.cpp interface/robot/hardware/ros_imu_data_sub.cpp PROPERTIES UNITY_GROUP "g0")
+    set_source_files_properties(interface/user_command/keyboard_interface.cpp interface/network/udp_server.cpp interface/network/multi_pkt_frame.cpp main.cpp state_machine/quadruped_wheel/qw_state_machine.cpp state_machine/state_machine_base.cpp include/utils/safe_controller.cpp state_machine/quadruped_wheel/idle_state.cpp state_machine/quadruped_wheel/joint_damping_state.cpp state_machine/quadruped_wheel/liedown_state.cpp state_machine/quadruped_wheel/standup_state.cpp state_machine/quadruped_wheel/rl_control_state.cpp PROPERTIES UNITY_GROUP "g3")
   endif()
 elseif(NOT DEFINED CMAKE_UNITY_BUILD OR CMAKE_UNITY_BUILD)
   if(_s10_jobs GREATER_EQUAL 6)

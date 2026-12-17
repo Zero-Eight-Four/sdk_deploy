@@ -18,7 +18,11 @@
 #include <unordered_map>
 #include <vector>
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+#include "common_protocol_types.h"
+#else
 #include "common_types.h"
+#endif
 
 class MultiPktFrame {
 public:

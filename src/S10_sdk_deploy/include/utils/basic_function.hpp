@@ -39,6 +39,9 @@ inline float LimitNumber(float data, float low, float high){
     return data;
 }
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+Mat3f RpyToRm(const Vec3f &rpy);
+#else
 inline Mat3f RpyToRm(const Vec3f &rpy){
     Eigen::AngleAxisf yawAngle(rpy(2), Vec3f::UnitZ());
     Eigen::AngleAxisf pitchAngle(rpy(1), Vec3f::UnitY());
@@ -46,6 +49,7 @@ inline Mat3f RpyToRm(const Vec3f &rpy){
     Eigen::Quaternion<float> q = yawAngle*pitchAngle*rollAngle;
     return q.matrix();
 }
+#endif
 
 inline float NormalizeAngle(float angle) {
     float result = std::fmod(angle, 2 * M_PI);

@@ -1,6 +1,7 @@
 #include "s10_policy_runner.hpp"
 #include "s10_policy_gains.hpp"
 
+#include <Eigen/LU>
 #include <iostream>
 #include <stdexcept>
 #include <unordered_map>

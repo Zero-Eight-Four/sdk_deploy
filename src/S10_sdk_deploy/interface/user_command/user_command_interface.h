@@ -10,9 +10,16 @@
  */
 #pragma once
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+#include <cstring>
+#include "common_protocol_types.h"
+#include "custom_types.h"
+class MotionStateFeedback;
+#else
 #include "common_types.h"
 #include "custom_types.h"
 #include "motion_state_feedback.hpp"
+#endif
 
 using namespace types;
 

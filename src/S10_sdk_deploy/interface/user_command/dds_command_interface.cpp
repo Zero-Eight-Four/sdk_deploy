@@ -1,10 +1,21 @@
 #include "dds_command_interface.hpp"
 #include "hardware/s10_ros_runtime.hpp"
 
-#include <rclcpp/node_interfaces/node_topics_interface.hpp>
-#include <rclcpp/subscription_factory.hpp>
-
+#include <chrono>
+#include <cstring>
+#include <functional>
 #include <iostream>
+
+namespace s10_internal {
+
+rclcpp::Subscription<drdds::msg::Steer>::SharedPtr CreateSteerSubscription(
+    const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics,
+    std::function<void(const drdds::msg::Steer::SharedPtr)> cb);
+rclcpp::Subscription<std_msgs::msg::String>::SharedPtr CreateKeySubscription(
+    const std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface>& topics,
+    std::function<void(const std_msgs::msg::String::SharedPtr)> cb);
+
+}  // namespace s10_internal
 
 std::unordered_map<std::string, KeyCode> DdsCommandInterface::keyMap = {
     {"G20_KEY_L1", KeyCode::L1},
@@ -16,16 +27,32 @@ std::unordered_map<std::string, KeyCode> DdsCommandInterface::keyMap = {
     {"G12_KEY_B", KeyCode::R1},
     {"G12_KEY_D", KeyCode::R2}};
 
+void DdsCommandInterface::InitSteerSubscription() {
+    steer_sub_ = s10_internal::CreateSteerSubscription(
+        s10_internal::GetTopicsInterface(node_),
+        [this](const drdds::msg::Steer::SharedPtr msg) { this->SteerCallback(msg); });
+}
+
 void DdsCommandInterface::InitKeySubscription() {
-    auto topics = s10_internal::GetTopicsInterface(node_);
-    rclcpp::SubscriptionOptions sub_opts;
-    auto msg_mem = rclcpp::message_memory_strategy::MessageMemoryStrategy<std_msgs::msg::String>::create_default();
-    auto sub_factory = rclcpp::create_subscription_factory<std_msgs::msg::String>(
-        [this](const std_msgs::msg::String::SharedPtr msg) { this->KeyCallback(msg); },
-        sub_opts, msg_mem);
-    auto sub_base = topics->create_subscription("/GAMEPAD_KEY", sub_factory, rclcpp::QoS(10));
-    topics->add_subscription(sub_base, sub_opts.callback_group);
-    key_sub_ = std::dynamic_pointer_cast<rclcpp::Subscription<std_msgs::msg::String>>(sub_base);
+    key_sub_ = s10_internal::CreateKeySubscription(
+        s10_internal::GetTopicsInterface(node_),
+        [this](const std_msgs::msg::String::SharedPtr msg) { this->KeyCallback(msg); });
+}
+
+void DdsCommandInterface::SteerCallback(const drdds::msg::Steer::SharedPtr msg) {
+    std::lock_guard<std::mutex> lock(cmd_mutex_);
+    usr_cmd_->forward_vel_scale = msg->data.x;
+    usr_cmd_->side_vel_scale = msg->data.y;
+    usr_cmd_->turnning_vel_scale = msg->data.yaw;
+
+    static auto last_print = std::chrono::steady_clock::now();
+    auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration<double>(now - last_print).count() >= 0.5) {
+        last_print = now;
+        std::cout << "[DDS] Steer X=" << usr_cmd_->forward_vel_scale
+                  << " Y=" << usr_cmd_->side_vel_scale
+                  << " Yaw=" << usr_cmd_->turnning_vel_scale << std::endl;
+    }
 }
 
 void DdsCommandInterface::KeyCallback(const std_msgs::msg::String::SharedPtr msg) {
@@ -37,21 +64,21 @@ void DdsCommandInterface::KeyCallback(const std_msgs::msg::String::SharedPtr msg
         KeyCode code = keyMap[keyStr];
         switch (code) {
             case KeyCode::L1:
-                if (msfb_->GetCurrentState() == RobotMotionState::WaitingForStand
-                    || msfb_->GetCurrentState() == RobotMotionState::LieDown) {
+                if (s10_internal::GetMotionCurrentState(msfb_) == RobotMotionState::WaitingForStand
+                    || s10_internal::GetMotionCurrentState(msfb_) == RobotMotionState::LieDown) {
                     usr_cmd_->target_mode = uint8_t(RobotMotionState::StandingUp);
                     std::cout << "[DDS][MODE] Standing Up" << std::endl;
                 }
                 break;
             case KeyCode::L2:
-                if (msfb_->GetCurrentState() == RobotMotionState::StandingUp) {
+                if (s10_internal::GetMotionCurrentState(msfb_) == RobotMotionState::StandingUp) {
                     usr_cmd_->target_mode = uint8_t(RobotMotionState::RLControlMode);
                     std::cout << "[DDS][MODE] RL Control" << std::endl;
                 }
                 break;
             case KeyCode::R1:
-                if (msfb_->GetCurrentState() == RobotMotionState::StandingUp
-                    || msfb_->GetCurrentState() == RobotMotionState::RLControlMode) {
+                if (s10_internal::GetMotionCurrentState(msfb_) == RobotMotionState::StandingUp
+                    || s10_internal::GetMotionCurrentState(msfb_) == RobotMotionState::RLControlMode) {
                     usr_cmd_->target_mode = uint8_t(RobotMotionState::LieDown);
                     std::cout << "[DDS][MODE] Lie Down" << std::endl;
                 }

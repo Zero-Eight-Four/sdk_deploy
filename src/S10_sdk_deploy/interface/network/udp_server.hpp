@@ -17,7 +17,12 @@
 #include <thread>
 #include <vector>
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+#include <netinet/in.h>
+#include "common_protocol_types.h"
+#else
 #include "common_types.h"
+#endif
 
 #if !defined(S10_SDK_INTERNAL_BUILD)
 #include <arpa/inet.h>

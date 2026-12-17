@@ -1,6 +1,13 @@
 #pragma once
 
+#if defined(S10_SDK_INTERNAL_BUILD)
+#include <climits>
+#include <string>
+#include <unistd.h>
+#include "common_protocol_types.h"
+#else
 #include "common_types.h"
+#endif
 
 namespace types{
     enum RobotName{

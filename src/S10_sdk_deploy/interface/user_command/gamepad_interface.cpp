@@ -176,21 +176,21 @@ struct GamepadInterface::Impl {
                         KeyCode code = keyMap[keyStr];
                         switch (code) {
                             case KeyCode::L1:
-                                if (owner->msfb_->GetCurrentState() == RobotMotionState::WaitingForStand
-                                    || owner->msfb_->GetCurrentState() == RobotMotionState::LieDown) {
+                                if (s10_internal::GetMotionCurrentState(owner->msfb_) == RobotMotionState::WaitingForStand
+                                    || s10_internal::GetMotionCurrentState(owner->msfb_) == RobotMotionState::LieDown) {
                                     owner->usr_cmd_->target_mode = uint8_t(RobotMotionState::StandingUp);
                                     std::cout << "[MODE] Standing Up\n";
                                 }
                                 break;
                             case KeyCode::L2:
-                                if (owner->msfb_->GetCurrentState() == RobotMotionState::StandingUp) {
+                                if (s10_internal::GetMotionCurrentState(owner->msfb_) == RobotMotionState::StandingUp) {
                                     owner->usr_cmd_->target_mode = uint8_t(RobotMotionState::RLControlMode);
                                     std::cout << "[MODE] RL Control\n";
                                 }
                                 break;
                             case KeyCode::R1:
-                                if (owner->msfb_->GetCurrentState() == RobotMotionState::StandingUp
-                                    || owner->msfb_->GetCurrentState() == RobotMotionState::RLControlMode) {
+                                if (s10_internal::GetMotionCurrentState(owner->msfb_) == RobotMotionState::StandingUp
+                                    || s10_internal::GetMotionCurrentState(owner->msfb_) == RobotMotionState::RLControlMode) {
                                     owner->usr_cmd_->target_mode = uint8_t(RobotMotionState::LieDown);
                                     std::cout << "[MODE] Lie Down\n";
                                 }

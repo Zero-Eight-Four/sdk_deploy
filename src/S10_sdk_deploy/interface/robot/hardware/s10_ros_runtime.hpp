@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -18,8 +19,11 @@ class UserCommandInterface;
 }  // namespace interface
 
 class UdpServer;
+class MotionStateFeedback;
 
 namespace s10_internal {
+
+uint8_t GetMotionCurrentState(MotionStateFeedback* msfb);
 
 std::shared_ptr<rclcpp::Node> CreateNode(const std::string& name);
 std::shared_ptr<rclcpp::node_interfaces::NodeTopicsInterface> GetTopicsInterface(

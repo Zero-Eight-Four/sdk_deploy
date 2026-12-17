@@ -65,15 +65,15 @@ void KeyboardInterface::process_mode_command(char k) {
     if (k == 'r') {
         usr_cmd_->target_mode = uint8_t(RobotMotionState::JointDamping);
         std::cout << "[MODE] Joint Damping\n";
-    } else if (k == 'z' && (msfb_->GetCurrentState() == RobotMotionState::WaitingForStand
-        || msfb_->GetCurrentState() == RobotMotionState::LieDown)) {
+    } else if (k == 'z' && (s10_internal::GetMotionCurrentState(msfb_) == RobotMotionState::WaitingForStand
+        || s10_internal::GetMotionCurrentState(msfb_) == RobotMotionState::LieDown)) {
         usr_cmd_->target_mode = uint8_t(RobotMotionState::StandingUp);
         std::cout << "[MODE] Standing Up\n";
-    } else if (k == 'c' && msfb_->GetCurrentState() == RobotMotionState::StandingUp) {
+    } else if (k == 'c' && s10_internal::GetMotionCurrentState(msfb_) == RobotMotionState::StandingUp) {
         usr_cmd_->target_mode = uint8_t(RobotMotionState::RLControlMode);
         std::cout << "[MODE] RL Control\n";
-    } else if (k == 'x' && (msfb_->GetCurrentState() == RobotMotionState::StandingUp
-        || msfb_->GetCurrentState() == RobotMotionState::RLControlMode)) {
+    } else if (k == 'x' && (s10_internal::GetMotionCurrentState(msfb_) == RobotMotionState::StandingUp
+        || s10_internal::GetMotionCurrentState(msfb_) == RobotMotionState::RLControlMode)) {
         usr_cmd_->target_mode = uint8_t(RobotMotionState::LieDown);
         std::cout << "[MODE] Lie Down\n";
     }
@@ -129,7 +129,7 @@ void KeyboardInterface::keyboard_loop() {
 
         float fwd = 0.0f, side = 0.0f, yaw = 0.0f;
 
-        if (msfb_->GetCurrentState() == RobotMotionState::RLControlMode) {
+        if (s10_internal::GetMotionCurrentState(msfb_) == RobotMotionState::RLControlMode) {
             compute_velocity_from_held_keys(fwd, side, yaw);
         }
 

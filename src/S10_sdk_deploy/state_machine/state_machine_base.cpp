@@ -102,3 +102,11 @@ void StateMachineBase::RunThread() {
         }
     }
 }
+
+namespace s10_internal {
+
+uint8_t GetMotionCurrentState(MotionStateFeedback* msfb) {
+    return msfb->GetCurrentState();
+}
+
+}  // namespace s10_internal
